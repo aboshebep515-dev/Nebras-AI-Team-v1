@@ -27,7 +27,7 @@ function render() {
     messages.appendChild(el);
   }
   welcome.hidden = list.length > 0;
-  notice.textContent = busy.has(current) ? "يكتب الآن..." : "الردود من ذكاء اصطناعي وقد تخطئ.";
+  notice.textContent = busy.has(current) ? "يكتب الآن..." : "لا تكتب أسرارًا أو بيانات شخصية. الردود قد تخطئ.";
   messages.lastElementChild?.scrollIntoView({ block: "nearest" });
 }
 
