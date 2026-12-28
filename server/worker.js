@@ -30,7 +30,7 @@ export default {
     }));
     const plan = typeof body.plan === "string" && body.room !== "nebras" ? body.plan.slice(0, 6000) : "";
     const system = TEAM + "\n" + role + (plan ? "\nآخر خطة كتبها نبراس (للاستئناس):\n" + plan : "");
-    const model = env.GEMINI_MODEL || "gemini-3.8-flash";
+    const model = env.GEMINI_MODEL || "gemini-3.5-flash-lite";
     try {
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: "POST",

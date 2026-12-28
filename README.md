@@ -5,7 +5,7 @@
 ## النشر
 1. Cloudflare ← Workers & Pages ← Create application ← Import a repository ← هذا المستودع ← Save and Deploy.
 2. Settings ← Variables and Secrets: أضف سرّين (Secret): `GEMINI_API_KEY` و `APP_CODE` (رمز دخول تختاره).
-3. اختياري: `GEMINI_MODEL` (الافتراضي `gemini-3.8-flash`).
+3. اختياري: `GEMINI_MODEL` (الافتراضي `gemini-3.5-flash-lite`).
 
 لا تضع المفاتيح في المستودع.
 
