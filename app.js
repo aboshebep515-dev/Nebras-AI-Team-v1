@@ -24,6 +24,12 @@ function render() {
     const el = document.createElement("div");
     el.className = "message " + m.kind;
     el.textContent = m.text;
+    if (m.url?.startsWith("https://github.com/")) {
+      const a = document.createElement("a");
+      a.href = m.url;
+      a.textContent = "⬇️ حمّل APK";
+      el.append(document.createElement("br"), a);
+    }
     messages.appendChild(el);
   }
   welcome.hidden = list.length > 0;
@@ -31,8 +37,8 @@ function render() {
   messages.lastElementChild?.scrollIntoView({ block: "nearest" });
 }
 
-function add(room, text, kind) {
-  histories[room].push({ text, kind });
+function add(room, text, kind, url) {
+  histories[room].push({ text, kind, url });
   histories[room] = histories[room].slice(-60);
   write("nebras-history", JSON.stringify(histories));
   if (room === current) render();
@@ -48,7 +54,60 @@ function openRoom(key) {
     b.classList.toggle("active", on);
     if (on) b.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
+  $("buildButton").hidden = key !== "nebras";
   render();
+}
+
+// ينتظر انتهاء البناء على GitHub ثم يسلّم رابط التحميل.
+async function watchBuild(id) {
+  write("nebras-pending", id);
+  for (let i = 0; i < 60; i++) {
+    await new Promise((r) => setTimeout(r, 15000));
+    const s = await fetch("/api/status?id=" + id).then((r) => r.json()).catch(() => ({}));
+    if (s.state === "ready") { write("nebras-pending", ""); return add("nebras", "تطبيقك جاهز 🎉 (نسخة تجريبية)", "system", s.url); }
+    if (s.state === "failed") { write("nebras-pending", ""); return add("nebras", "فشل بناء التطبيق. حاول مرة أخرى.", "system"); }
+  }
+  add("nebras", "البناء تأخر. أعد فتح الصفحة لاحقًا للمتابعة.", "system");
+}
+
+async function buildApp() {
+  const idea = input.value.trim() || histories.nebras.findLast((m) => m.kind === "user")?.text || "";
+  if (idea.length < 10) return add("nebras", "اكتب فكرة تطبيقك في الخانة أولًا ثم اضغط الزر.", "system");
+  const button = $("buildButton");
+  button.disabled = true;
+  input.value = "";
+  add("nebras", idea, "user");
+  try {
+    const call = () => fetch("/api/build", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, idea }) });
+    let res = await call();
+    if (res.status === 401) {
+      code = (prompt("اكتب رمز الدخول") || "").trim();
+      if (code) res = await call();
+    }
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "تعذر الوصول إلى الخادم.");
+    write("nebras-code", code);
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "", id = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+      for (const line of lines.filter(Boolean)) {
+        const event = JSON.parse(line);
+        if (event.error) throw new Error(event.error);
+        if (event.step) add("nebras", event.step, "system");
+        if (event.id) id = event.id;
+      }
+    }
+    if (!id) throw new Error("انقطع الاتصال قبل بدء البناء.");
+    await watchBuild(id);
+  } catch (e) {
+    add("nebras", e.message, "system");
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function send(text) {
@@ -86,6 +145,7 @@ async function send(text) {
 }
 
 document.querySelectorAll(".team-member").forEach((b) => b.addEventListener("click", () => openRoom(b.dataset.room)));
+$("buildButton").addEventListener("click", buildApp);
 $("homeButton").addEventListener("click", () => openRoom("nebras"));
 $("composer").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -96,3 +156,4 @@ $("composer").addEventListener("submit", async (e) => {
 });
 input.addEventListener("input", () => { input.style.height = "42px"; input.style.height = Math.min(input.scrollHeight, 130) + "px"; });
 openRoom("nebras");
+if (read("nebras-pending")) watchBuild(read("nebras-pending"));

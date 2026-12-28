@@ -1,3 +1,5 @@
+import { runTeam, buildStatus } from "./build.js";
+
 // خادم نبراس: يحفظ مفتاح Gemini ولا يرسله أبدًا للمتصفح.
 const TEAM = "أنت عضو في «فريق نبراس»، وهو فريق يساعد المستخدم على تحويل فكرة تطبيقه إلى تطبيق منشور على Google Play. أعضاء الفريق: نبراس (المدير)، الباحث (المتطلبات)، المبرمج (الكود)، سنا (الملفات)، المصمم، المراجع، الناشر. أجب بالعربية باختصار ووضوح، ولا تدّع تنفيذ شيء لم تنفذه: أنت تكتب نصوصًا وأكوادًا فقط ولا تستطيع فتح الملفات أو بناء التطبيق أو نشره.";
 const ROLES = {
@@ -29,9 +31,53 @@ export class Counter {
   }
 }
 
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+
+async function gemini(env, system, contents) {
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${env.GEMINI_MODEL || DEFAULT_MODEL}:generateContent`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+    body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents }),
+  });
+  const data = await res.json();
+  const text = (data.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || "").join("");
+  return { res, data, text };
+}
+
+// خصم محاولة من حصة المستخدم اليومية.
+async function take(env, key, limit) {
+  const counter = env.COUNTER.get(env.COUNTER.idFromName(key));
+  const res = await counter.fetch(`https://counter/take?limit=${limit}`);
+  return { ok: res.ok, remaining: res.ok ? Number(await res.text()) : 0, refund: () => counter.fetch(`https://counter/refund?limit=${limit}`) };
+}
+
+async function build(request, env, ctx) {
+  if (!env.GEMINI_API_KEY || !env.GH_TOKEN) return json({ error: "الخادم لم يُضبط للبناء: أضف GEMINI_API_KEY و GH_TOKEN." }, 503);
+  let body;
+  try { body = await request.json(); } catch { return json({ error: "طلب غير صالح" }, 400); }
+  if (env.PUBLIC_ACCESS !== "yes" && (!env.APP_CODE || body?.code !== env.APP_CODE)) return json({ error: "رمز الدخول غير صحيح" }, 401);
+  const idea = String(body?.idea ?? "").trim().slice(0, 4000);
+  if (idea.length < 10) return json({ error: "اكتب فكرة التطبيق بتفصيل أكثر." }, 400);
+  const limit = Number(env.DAILY_BUILD_LIMIT) || 2;
+  const quota = await take(env, "build:" + (request.headers.get("CF-Connecting-IP") || "unknown"), limit);
+  if (!quota.ok) return json({ error: `انتهت تطبيقاتك المجانية اليوم (${limit}). عد غدًا.` }, 429);
+  const ask = async (system, text) => {
+    const { res, text: reply } = await gemini(env, system, [{ role: "user", parts: [{ text }] }]);
+    if (res.status === 429) throw new Error("انتهت الحصة المجانية مؤقتًا، حاول لاحقًا.");
+    if (!res.ok || !reply) throw new Error("النموذج لم يرد. حاول مرة أخرى.");
+    return reply;
+  };
+  const { readable, done } = runTeam(env, idea, ask, quota.refund);
+  ctx.waitUntil(done);
+  return new Response(readable, { headers: { "content-type": "application/x-ndjson; charset=utf-8" } });
+}
+
 export default {
-  async fetch(request, env) {
-    if (new URL(request.url).pathname !== "/api/chat") return env.ASSETS.fetch(request);
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    if (url.pathname === "/api/status") return json(await buildStatus(env, url.searchParams.get("id") || ""));
+    if (url.pathname === "/api/build" && request.method === "POST") return build(request, env, ctx);
+    if (url.pathname !== "/api/chat") return env.ASSETS.fetch(request);
     if (request.method !== "POST") return json({ error: "طريقة غير مسموحة" }, 405);
     const open = env.PUBLIC_ACCESS === "yes"; // بدونها يلزم رمز الدخول
     if (!env.GEMINI_API_KEY || (!open && !env.APP_CODE)) return json({ error: "الخادم لم يُضبط بعد: أضف GEMINI_API_KEY و APP_CODE." }, 503);
@@ -47,26 +93,18 @@ export default {
     }));
     const plan = typeof body.plan === "string" && body.room !== "nebras" ? body.plan.slice(0, 6000) : "";
     const system = TEAM + "\n" + role + (plan ? "\nآخر خطة كتبها نبراس (للاستئناس):\n" + plan : "");
-    const model = env.GEMINI_MODEL || "gemini-3.5-flash-lite";
     const limit = Number(env.DAILY_LIMIT) || 5;
-    const counter = env.COUNTER.get(env.COUNTER.idFromName(request.headers.get("CF-Connecting-IP") || "unknown"));
-    const taken = await counter.fetch(`https://counter/take?limit=${limit}`);
-    if (!taken.ok) return json({ error: `انتهت رسائلك المجانية اليوم (${limit}). عد غدًا.` }, 429);
-    const remaining = Number(await taken.text());
+    const quota = await take(env, request.headers.get("CF-Connecting-IP") || "unknown", limit);
+    if (!quota.ok) return json({ error: `انتهت رسائلك المجانية اليوم (${limit}). عد غدًا.` }, 429);
+    const { remaining } = quota;
     const fail = async (error, status) => { // الرسالة التي لم يصل ردها لا تُحسب
-      await counter.fetch(`https://counter/refund?limit=${limit}`);
+      await quota.refund();
       return json({ error }, status);
     };
     try {
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
-        body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents }),
-      });
-      const data = await res.json();
+      const { res, data, text: reply } = await gemini(env, system, contents);
       if (res.status === 429) return fail("انتهت الحصة المجانية مؤقتًا، حاول لاحقًا.", 429);
       if (!res.ok) return fail("خطأ من Gemini: " + (data.error?.message || res.status), 502);
-      const reply = (data.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || "").join("");
       return reply ? json({ reply, remaining }) : fail("لم يصل رد من النموذج.", 502);
     } catch {
       return fail("تعذر الاتصال بالنموذج.", 502);
