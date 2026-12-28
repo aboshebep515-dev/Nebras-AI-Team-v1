@@ -7,6 +7,9 @@
 2. Settings ← Variables and Secrets: أضف سرّين (Secret): `GEMINI_API_KEY` و `APP_CODE` (رمز دخول تختاره).
 3. اختياري: `GEMINI_MODEL` (الافتراضي `gemini-3.5-flash-lite`).
 
+4. اختياري: `DAILY_LIMIT` رسائل كل مستخدم يوميًا (الافتراضي 5، ويُحسب حسب عنوان IP).
+5. اختياري: `PUBLIC_ACCESS=yes` لفتح التطبيق للناس بدون رمز دخول.
+
 لا تضع المفاتيح في المستودع.
 
 ## غير منفذ بعد

@@ -54,15 +54,11 @@ function openRoom(key) {
 async function send(text) {
   const room = current;
   if (busy.has(room)) return false;
-  if (!code) {
-    code = (prompt("اكتب رمز الدخول") || "").trim();
-    if (!code) return false;
-  }
   add(room, text, "user");
   busy.add(room);
   render();
   try {
-    const res = await fetch("/api/chat", {
+    const call = () => fetch("/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -71,11 +67,17 @@ async function send(text) {
         plan: histories.nebras.findLast((m) => m.kind === "reply")?.text,
       }),
     });
+    let res = await call();
+    if (res.status === 401) {
+      code = (prompt("اكتب رمز الدخول") || "").trim();
+      if (code) res = await call();
+    }
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) { code = ""; write("nebras-code", ""); }
     else if (res.ok) write("nebras-code", code);
     busy.delete(room);
     add(room, data.reply || data.error || "تعذر الوصول إلى الخادم.", data.reply ? "reply" : "system");
+    if (room === current && Number.isInteger(data.remaining)) notice.textContent = `باقي لك اليوم ${data.remaining}. لا تكتب أسرارًا أو بيانات شخصية.`;
   } catch {
     busy.delete(room);
     add(room, "تعذر الاتصال. تأكد من الإنترنت.", "system");
