@@ -1,0 +1,13 @@
+plugins { id "com.android.application" }
+android {
+    namespace "com.nebras.app"
+    compileSdk 35
+    defaultConfig {
+        applicationId "com.nebras.gen." + (findProperty("appId") ?: "sample")
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName "1.0"
+        manifestPlaceholders = [appName: (System.getenv("APP_NAME") ?: "تطبيق نبراس")]
+    }
+}

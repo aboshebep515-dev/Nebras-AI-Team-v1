@@ -1,0 +1,5 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{font-family:sans-serif;text-align:center;background:#f5f4ef;padding:40px 16px}button{font-size:24px;padding:20px 36px;border:0;border-radius:18px;background:#142b27;color:#fff;margin:8px}#n{font-size:88px}</style></head>
+<body><h1>المسبحة</h1><div id="n">0</div><button id="add">سبّح</button><button id="reset">تصفير</button>
+<script>let n=+localStorage.getItem("n")||0;const s=()=>{document.getElementById("n").textContent=n;localStorage.setItem("n",n)};document.getElementById("add").onclick=()=>{n++;s()};document.getElementById("reset").onclick=()=>{n=0;s()};s()</script></body></html>

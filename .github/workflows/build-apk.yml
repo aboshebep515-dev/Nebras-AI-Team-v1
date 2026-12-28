@@ -1,0 +1,45 @@
+name: Build generated APK
+run-name: build ${{ inputs.id || 'sample' }}
+on:
+  workflow_dispatch:
+    inputs:
+      id: { required: true }
+      name: { required: true }
+      html: { description: "gzip+base64 of index.html", required: true }
+  push:
+    branches: [team-full]
+    paths: ["android/**", ".github/workflows/build-apk.yml"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      APP_ID: ${{ inputs.id || 'sample' }}
+      APP_NAME: ${{ inputs.name || 'المسبحة' }}
+      APP_HTML: ${{ inputs.html }}
+      LANG: C.UTF-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+      - name: Prepare app
+        run: |
+          [[ "$APP_ID" =~ ^[a-z][a-z0-9]{3,30}$ ]] || { echo "bad id"; exit 1; }
+          if [ -n "$APP_HTML" ]; then
+            echo "$APP_HTML" | base64 -d | gunzip > android/app/src/main/assets/index.html
+          else
+            cp android/sample.html android/app/src/main/assets/index.html
+          fi
+      - name: Build APK
+        run: gradle -p android :app:assembleDebug -PappId="$APP_ID" --no-daemon
+      - name: Publish download link
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk "nebras-$APP_ID.apk"
+          gh release delete "app-$APP_ID" --yes --cleanup-tag || true
+          gh release create "app-$APP_ID" "nebras-$APP_ID.apk" --target "$GITHUB_SHA" --prerelease --title "$APP_NAME" --notes "نسخة تجريبية من فريق نبراس"
