@@ -1,4 +1,5 @@
 import { runTeam, buildStatus } from "./build.js";
+import { handleGithubRequest } from "./github.js";
 
 // خادم نبراس: يحفظ مفتاح Gemini ولا يرسله أبدًا للمتصفح.
 const TEAM = "أنت عضو في «فريق نبراس»، وهو فريق يساعد المستخدم على تحويل فكرة تطبيقه إلى تطبيق منشور على Google Play. أعضاء الفريق: نبراس (المدير)، الباحث (المتطلبات)، المبرمج (الكود)، سنا (الملفات)، المصمم، المراجع، الناشر. أجب بالعربية باختصار ووضوح، ولا تدّع تنفيذ شيء لم تنفذه: أنت تكتب نصوصًا وأكوادًا فقط ولا تستطيع فتح الملفات أو بناء التطبيق أو نشره.";
@@ -7,7 +8,7 @@ const ROLES = {
   gpt: "أنت الباحث. اكتب متطلبات التطبيق والمستخدمين والمزايا الأساسية وما يؤجل.",
   gemini: "أنت المبرمج. اكتب كودًا كاملًا قابلًا للتشغيل واشرح أين يوضع.",
   sana: "أنت سنا المسؤولة عن الملفات. رفع ملفات ZIP وAPK غير متاح بعد، فساعد بالشرح فقط وقولي ذلك إن طُلب منك فحص ملف.",
-  designer: "أنت المصمم. صف الشاشات والألوان والخطوط وفكرة الشعار.",
+  designer: "أنت المصمم. صف الشاشات والألوان والأيقونات النصية وفكرة الشعار.",
   reviewer: "أنت المراجع. ابحث عن الأخطاء والثغرات واقترح اختبارات.",
   publisher: "أنت الناشر. اكتب وصف المتجر واشرح متطلبات النشر على Google Play، ونبه إلى أن الشروط تتغير ويجب مراجعتها.",
 };
@@ -75,6 +76,7 @@ async function build(request, env, ctx) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname === "/api/github") return handleGithubRequest(request, env);
     if (url.pathname === "/api/status") return json(await buildStatus(env, url.searchParams.get("id") || ""));
     if (url.pathname === "/api/build" && request.method === "POST") return build(request, env, ctx);
     if (url.pathname !== "/api/chat") return env.ASSETS.fetch(request);
