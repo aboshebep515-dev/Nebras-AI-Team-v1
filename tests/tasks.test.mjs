@@ -66,6 +66,17 @@ test("cancel stops a queued task and removes its alarm", async () => {
   assert.equal(h.alarmAt, null);
 });
 
+test("task responses never expose the stored owner token hash", async () => {
+  const h = harness();
+  await h.object.fetch(create());
+  const response = await h.object.fetch(new Request("https://task/task", {
+    headers: { "x-task-token": "c".repeat(64) },
+  }));
+  const payload = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal("ownerTokenHash" in payload.task, false);
+});
+
 test("task reads and cancellation reject a different owner token", async () => {
   const h = harness();
   await h.object.fetch(create());
@@ -115,7 +126,9 @@ test("cancelling while Gemini is pending cannot resurrect the task", async () =>
     await h.object.fetch(create());
     const running = h.fire();
     await started;
-    const cancelled = await h.object.fetch(new Request("https://task/cancel", { method: "POST" }));
+    const cancelled = await h.object.fetch(new Request("https://task/cancel", {
+      method: "POST", headers: { "x-task-token": "c".repeat(64) },
+    }));
     assert.equal((await cancelled.json()).task.status, "cancelled");
     resolveResponse(new Response(JSON.stringify({
       candidates: [{ content: { parts: [{ text: "late result" }] } }],
