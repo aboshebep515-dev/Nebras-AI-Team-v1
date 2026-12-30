@@ -61,20 +61,29 @@ async function tasks(request, env) {
       return new Response(existing.body, { status: existing.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
 
+    // Enforce a shared daily ceiling as well as the per-IP allowance.
+    // This prevents rotating IP addresses from bypassing the isolated test cap.
+    const globalLimit = Number(env.DAILY_GLOBAL_TASK_LIMIT) || 1;
+    const globalQuota = await take(env, "task:global", globalLimit);
+    if (!globalQuota.ok) return json({ error: "وصلت بيئة الاختبار إلى الحد اليومي الإجمالي للمهام." }, 429);
+
     const limit = Number(env.DAILY_TASK_LIMIT) || 1;
     const quota = await take(env, "task:" + (request.headers.get("CF-Connecting-IP") || "unknown"), limit);
-    if (!quota.ok) return json({ error: `انتهت مهام الفريق المجانية اليوم (${limit}). حاول غدًا.` }, 429);
+    if (!quota.ok) {
+      await globalQuota.refund();
+      return json({ error: `انتهت مهام الفريق المجانية اليوم (${limit}). حاول غدًا.` }, 429);
+    }
     const created = await stub.fetch("https://task/create", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ id, idea, ownerTokenHash }),
     });
     if (!created.ok) {
-      await quota.refund();
+      await Promise.all([quota.refund(), globalQuota.refund()]);
       return new Response(created.body, { status: created.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
     const payload = await created.json().catch(() => ({}));
-    if (created.status === 200) await quota.refund();
+    if (created.status === 200) await Promise.all([quota.refund(), globalQuota.refund()]);
     return json(payload, created.status);
   }
   if (!match) return json({ error: "المهمة غير موجودة." }, 404);
