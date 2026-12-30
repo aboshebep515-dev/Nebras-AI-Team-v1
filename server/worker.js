@@ -125,6 +125,10 @@ async function build(request, env, ctx) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    // Test-only deployments must not trigger GitHub Actions or APK builds.
+    if (env.TEST_MODE === "true" && (url.pathname === "/api/github" || url.pathname === "/api/build")) {
+      return json({ error: "هذه الخدمة معطلة في بيئة الاختبار المعزولة." }, 404);
+    }
     if (url.pathname === "/api/github") return handleGithubRequest(request, env);
     if (url.pathname === "/api/status") return json(await buildStatus(env, url.searchParams.get("id") || ""));
     if (url.pathname === "/api/build" && request.method === "POST") return build(request, env, ctx);
