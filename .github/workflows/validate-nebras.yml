@@ -20,6 +20,7 @@ jobs:
         run: |
           node --experimental-default-type=module --check server/worker.js
           node --experimental-default-type=module --check server/tasks.js
+          node --experimental-default-type=module --check server/github.js
           node --check app.js
       - name: Test persistent task engine
         run: node --experimental-default-type=module --test tests/tasks.test.mjs
