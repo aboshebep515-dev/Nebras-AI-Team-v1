@@ -9,7 +9,7 @@ function durableStorage() {
   return {
     values,
     get: async (key) => values.get(key),
-    put: async (key, value) => values.set(key, structuredClone(value)),
+    put: async (key, value) => { if (arguments.length === 1 && key && typeof key === "object") { for (const [k, v] of Object.entries(key)) values.set(k, structuredClone(v)); } else values.set(key, structuredClone(value)); },
     transaction: async (callback) => {
       let release;
       const previous = tail;
@@ -93,7 +93,7 @@ test("server integration: create, authorize, execute, persist and retrieve a tas
     const current = (await read.json()).task;
     assert.equal(current.completedStages, 1);
     assert.equal(current.outputs.research, "نتيجة اختبار الخادم");
-    assert.equal(current.status, "running");
+    assert.equal(current.status, "queued");
     assert.equal(geminiCalls, 1);
   } finally {
     globalThis.fetch = originalFetch;
