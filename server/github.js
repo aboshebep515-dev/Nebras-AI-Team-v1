@@ -1,7 +1,7 @@
 const OWNER = "aboshebep515-dev";
 const REPO = "Nebras-AI-Team-v1";
 const API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-const ALLOWED_REFS = new Set(["main", "feature/sana-github-bridge"]);
+const ALLOWED_REFS = new Set(["main", "feature/sana-github-bridge", "work/nebras-agent-foundation"]);
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
