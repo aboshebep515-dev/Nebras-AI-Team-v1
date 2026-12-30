@@ -17,7 +17,7 @@ function makeEnv() {
           deleteAlarm: async () => {},
         };
         const object = new TeamTask({ storage }, env);
-        objects.set(id, { fetch: (request) => object.fetch(request), values });
+        objects.set(id, { fetch: (input, init) => object.fetch(new Request(input, init)), values });
       }
       return objects.get(id);
     },
