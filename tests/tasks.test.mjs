@@ -5,7 +5,6 @@ import { TeamTask } from "../server/tasks.js";
 function harness(env = { GEMINI_API_KEY: "test-key", GEMINI_MODEL: "test-model" }) {
   const values = new Map();
   let alarmAt = null;
-  const object = new TeamTask({ storage }, env);
   const storage = {
     get: async (key) => values.get(key),
     put: async (key, value) => values.set(key, structuredClone(value)),
@@ -13,6 +12,7 @@ function harness(env = { GEMINI_API_KEY: "test-key", GEMINI_MODEL: "test-model" 
     deleteAlarm: async () => { alarmAt = null; },
     getAlarm: () => alarmAt,
   };
+  const object = new TeamTask({ storage }, env);
   return { object, storage, values, fire: async () => { alarmAt = null; await object.alarm(); }, get alarmAt() { return alarmAt; } };
 }
 
