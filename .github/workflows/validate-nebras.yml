@@ -24,5 +24,7 @@ jobs:
           node --check app.js
       - name: Test persistent task engine
         run: node --experimental-default-type=module --test tests/tasks.test.mjs
+      - name: Test worker task-token routes
+        run: node --experimental-default-type=module --test tests/worker.test.mjs
       - name: Test read-only GitHub bridge
         run: node --experimental-default-type=module --test tests/github.test.mjs
