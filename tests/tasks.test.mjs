@@ -140,10 +140,10 @@ test("task reads and cancellation reject a different owner token", async () => {
   assert.equal((await h.values.get("task")).status, "queued");
 });
 
-test("temporary Gemini errors are retried and eventually marked failed", async () => {
+test("Gemini rate-limit responses remain retryable and eventually fail safely", async () => {
   const h = harness();
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: "temporary" } }), { status: 503 });
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: "temporary" } }), { status: 429 });
   try {
     await h.object.fetch(create());
     await h.fire();
@@ -238,6 +238,69 @@ test("Gemini requests have a bounded timeout shorter than the task lease", async
     assert.equal(capturedSignal.aborted, false);
     const task = await h.values.get("task");
     assert.equal(task.status, "queued");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test("an expired execution lease is quarantined instead of resubmitting Gemini", async () => {
+  const h = harness();
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls += 1; throw new Error("should not be called"); };
+  try {
+    await h.object.fetch(create());
+    const task = await h.values.get("task");
+    task.status = "running";
+    task.leaseId = "expired-lease";
+    task.leaseUntil = Date.now() - 1000;
+    await h.storage.put("task", task);
+    await h.fire();
+    const reviewed = await h.values.get("task");
+    assert.equal(reviewed.status, "needs_review");
+    assert.match(reviewed.error, /تجنب طلب Gemini مكرر/);
+    assert.equal(calls, 0);
+    assert.ok(h.alarmAt > Date.now());
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("ambiguous network failures are not automatically retried", async () => {
+  const h = harness();
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls += 1; throw new TypeError("network lost"); };
+  try {
+    await h.object.fetch(create());
+    await h.fire();
+    const task = await h.values.get("task");
+    assert.equal(task.status, "needs_review");
+    assert.equal(task.attempts, 0);
+    assert.equal(calls, 1);
+    await h.fire();
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Gemini server errors are treated as uncertain and not resubmitted", async () => {
+  const h = harness();
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return new Response(JSON.stringify({ error: { message: "upstream unavailable" } }), { status: 503 });
+  };
+  try {
+    await h.object.fetch(create());
+    await h.fire();
+    const task = await h.values.get("task");
+    assert.equal(task.status, "needs_review");
+    assert.equal(task.attempts, 0);
+    assert.equal(calls, 1);
   } finally {
     globalThis.fetch = originalFetch;
   }
