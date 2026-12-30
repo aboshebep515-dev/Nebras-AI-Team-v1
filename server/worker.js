@@ -74,11 +74,18 @@ async function tasks(request, env) {
       if (globalQuota) await globalQuota.refund();
       return json({ error: `انتهت مهام الفريق المجانية اليوم (${limit}). حاول غدًا.` }, 429);
     }
-    const created = await stub.fetch("https://task/create", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id, idea, ownerTokenHash }),
-    });
+    let created;
+    try {
+      created = await stub.fetch("https://task/create", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id, idea, ownerTokenHash }),
+      });
+    } catch {
+      // A failed Durable Object request must not consume either daily allowance.
+      await Promise.all([quota.refund(), ...(globalQuota ? [globalQuota.refund()] : [])]);
+      return json({ error: "تعذر حفظ المهمة على الخادم؛ لم نؤكد إنشاءها. أعد المحاولة بنفس بيانات الاستعادة." }, 503);
+    }
     if (!created.ok) {
       await Promise.all([quota.refund(), ...(globalQuota ? [globalQuota.refund()] : [])]);
       return new Response(created.body, { status: created.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
