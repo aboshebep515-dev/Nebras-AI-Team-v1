@@ -10,7 +10,15 @@ const rooms = {
 const $ = (id) => document.getElementById(id);
 const input = $("messageInput"), messages = $("messages"), welcome = $("welcome"), notice = $("notice");
 const read = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
-const write = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+const write = (k, v) => { try { localStorage.setItem(k, v); return true; } catch { return false; } };
+const remove = (k) => { try { localStorage.removeItem(k); } catch {} };
+function readTaskRecovery() {
+  try {
+    const value = JSON.parse(read("nebras-task-recovery") || "null");
+    if (value && /^[a-f0-9]{32}$/.test(value.id) && /^[a-f0-9]{64}$/.test(value.token)) return value;
+  } catch {}
+  return null;
+}
 let saved = {};
 try { saved = JSON.parse(read("nebras-history")) || {}; } catch {}
 const histories = Object.fromEntries(Object.keys(rooms).map((k) => [k, Array.isArray(saved[k]) ? saved[k] : []]));
@@ -115,21 +123,23 @@ async function buildApp() {
 
 const taskLabels = ["الباحث", "المصمم", "المبرمج", "المراجع", "الناشر"];
 let taskPolling = false;
-let activeTaskId = read("nebras-task-id") || "";
-let activeTaskToken = read("nebras-task-token") || "";
+const storedTaskRecovery = readTaskRecovery();
+let activeTaskId = storedTaskRecovery?.id || read("nebras-task-id") || "";
+let activeTaskToken = storedTaskRecovery?.token || read("nebras-task-token") || "";
 if (!activeTaskToken || !/^[a-f0-9]{64}$/.test(activeTaskToken)) {
   activeTaskId = "";
   activeTaskToken = "";
   write("nebras-task-id", "");
   write("nebras-task-token", "");
   write("nebras-task-pending-idea", "");
+  remove("nebras-task-recovery");
 }
 
 function renderTask(task) {
   if (!task) return;
   $("taskPanel").hidden = false;
   $("taskTitle").textContent = "مهمة فريق نبراس";
-  const statusNames = { queued: "قيد الانتظار", running: "قيد التنفيذ", completed: "اكتملت المهمة", failed: "تعذرت المهمة", cancelled: "أُلغيت المهمة" };
+  const statusNames = { queued: "قيد الانتظار", running: "قيد التنفيذ", completed: "اكتملت المهمة", failed: "تعذرت المهمة", cancelled: "أُلغيت المهمة", needs_review: "تحتاج مراجعة قبل إعادة المحاولة" };
   $("taskStatus").textContent = (statusNames[task.status] || task.status) +
     (task.currentStage ? " — يعمل الآن: " + task.currentStage : "") +
     (task.error ? " — " + task.error : "");
@@ -149,7 +159,7 @@ function renderTask(task) {
     details.append(summary, pre);
     results.append(details);
   }
-  $("cancelTaskButton").hidden = ["completed","failed","cancelled"].includes(task.status);
+  $("cancelTaskButton").hidden = ["completed","failed","cancelled","needs_review"].includes(task.status);
 }
 
 async function taskFetch(path, method = "GET", body) {
@@ -188,7 +198,7 @@ async function pollTeamTask() {
         if (!task) throw new Error("المهمة غير موجودة.");
         networkFailures = 0;
         renderTask(task);
-        if (["completed","failed","cancelled"].includes(task.status)) return;
+        if (["completed","failed","cancelled","needs_review"].includes(task.status)) return;
         await new Promise((resolve) => setTimeout(resolve, 12000));
       } catch (error) {
         const permanent = /رمز المهمة|المهمة غير موجودة|انتهت صلاحية|غير صالح/.test(error.message);
@@ -219,7 +229,7 @@ function randomHex(bytes) {
 }
 
 async function startTeamTask() {
-  const pendingIdea = read("nebras-task-pending-idea") || "";
+  const pendingIdea = storedTaskRecovery?.idea || read("nebras-task-pending-idea") || "";
   const resumingCreate = Boolean(pendingIdea && activeTaskId && activeTaskToken);
   const idea = pendingIdea || input.value.trim() || histories.nebras.findLast((m) => m.kind === "user")?.text || "";
   if (idea.length < 10) return add("nebras", "اكتب وصف المهمة في خانة الرسالة أولًا.", "system");
@@ -237,6 +247,14 @@ async function startTeamTask() {
     write("nebras-task-id", activeTaskId);
     write("nebras-task-token", activeTaskToken);
   }
+  const recoveryRecord = JSON.stringify({ id: activeTaskId, token: activeTaskToken, idea });
+  if (!write("nebras-task-recovery", recoveryRecord)) {
+    add("nebras", "تعذر حفظ بيانات استعادة المهمة على هذا الهاتف؛ لم أرسل الطلب حتى لا نفقد إمكانية استعادته بأمان. تحقق من مساحة التخزين أو إعدادات المتصفح ثم أعد المحاولة.", "system");
+    button.disabled = false;
+    return;
+  }
+  write("nebras-task-id", activeTaskId);
+  write("nebras-task-token", activeTaskToken);
   write("nebras-task-pending-idea", idea);
 
   try {
@@ -259,6 +277,7 @@ async function startTeamTask() {
     if (!data?.task?.id || data.task.id !== activeTaskId) {
       throw lastError || new Error("لم يؤكد الخادم إنشاء المهمة.");
     }
+    write("nebras-task-recovery", JSON.stringify({ id: activeTaskId, token: activeTaskToken, idea: "" }));
     write("nebras-task-pending-idea", "");
     renderTask(data.task);
     pollTeamTask();
@@ -328,7 +347,7 @@ $("composer").addEventListener("submit", async (e) => {
 input.addEventListener("input", () => { input.style.height = "42px"; input.style.height = Math.min(input.scrollHeight, 130) + "px"; });
 openRoom("nebras");
 if (read("nebras-pending")) watchBuild(read("nebras-pending"));
-if (read("nebras-task-pending-idea") && activeTaskId && activeTaskToken) startTeamTask();
+if ((storedTaskRecovery?.idea || read("nebras-task-pending-idea")) && activeTaskId && activeTaskToken) startTeamTask();
 else if (activeTaskId) pollTeamTask();
 window.addEventListener("online", () => { if (activeTaskId) pollTeamTask(); });
 document.addEventListener("visibilitychange", () => {
