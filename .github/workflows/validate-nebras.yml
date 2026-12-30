@@ -16,6 +16,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Validate isolated Cloudflare config (dry run only)
+        run: npx --yes wrangler@4 deploy --dry-run --config wrangler.test.jsonc --outdir /tmp/nebras-test-dry-run
       - name: Check JavaScript syntax
         run: |
           node --experimental-default-type=module --check server/worker.js
