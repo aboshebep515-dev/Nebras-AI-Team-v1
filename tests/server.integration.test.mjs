@@ -93,6 +93,7 @@ test("server integration: create, authorize, execute, persist and retrieve a tas
     const current = (await read.json()).task;
     assert.equal(current.completedStages, 1);
     assert.equal(current.outputs.research, "نتيجة اختبار الخادم");
+    assert.equal(current.history.filter((entry) => entry.status === "completed").length, 1);
     assert.equal(current.status, "queued");
     assert.equal(geminiCalls, 1);
   } finally {
