@@ -5,6 +5,7 @@ import { TeamTask } from "../server/tasks.js";
 function harness(env = { GEMINI_API_KEY: "test-key", GEMINI_MODEL: "test-model" }) {
   const values = new Map();
   let alarmAt = null;
+  const object = new TeamTask({ storage }, env);
   const storage = {
     get: async (key) => values.get(key),
     put: async (key, value) => values.set(key, structuredClone(value)),
@@ -12,7 +13,7 @@ function harness(env = { GEMINI_API_KEY: "test-key", GEMINI_MODEL: "test-model" 
     deleteAlarm: async () => { alarmAt = null; },
     getAlarm: () => alarmAt,
   };
-  return { object: new TeamTask({ storage }, env), storage, values, get alarmAt() { return alarmAt; } };
+  return { object, storage, values, fire: async () => { alarmAt = null; await object.alarm(); }, get alarmAt() { return alarmAt; } };
 }
 
 const create = (id = "a".repeat(32), idea = "أنشئ تطبيقًا لإدارة المهام اليومية") =>
@@ -35,7 +36,7 @@ test("task runs all five stages and persists each result", async () => {
   try {
     const created = await h.object.fetch(create());
     assert.equal(created.status, 202);
-    for (let i = 0; i < 5; i += 1) await h.object.alarm();
+    for (let i = 0; i < 5; i += 1) await h.fire();
     const response = await h.object.fetch(new Request("https://task/task"));
     const { task } = await response.json();
     assert.equal(task.status, "completed");
@@ -71,12 +72,12 @@ test("temporary Gemini errors are retried and eventually marked failed", async (
   globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: "temporary" } }), { status: 503 });
   try {
     await h.object.fetch(create());
-    await h.object.alarm();
+    await h.fire();
     let task = await h.values.get("task");
     assert.equal(task.status, "queued");
     assert.equal(task.attempts, 1);
-    await h.object.alarm();
-    await h.object.alarm();
+    await h.fire();
+    await h.fire();
     task = await h.values.get("task");
     assert.equal(task.status, "failed");
     assert.equal(task.attempts, 3);
