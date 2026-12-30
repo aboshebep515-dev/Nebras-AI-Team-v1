@@ -24,3 +24,5 @@ jobs:
           node --check app.js
       - name: Test persistent task engine
         run: node --experimental-default-type=module --test tests/tasks.test.mjs
+      - name: Test read-only GitHub bridge
+        run: node --experimental-default-type=module --test tests/github.test.mjs
