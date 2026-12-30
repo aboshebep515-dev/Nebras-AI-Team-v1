@@ -86,3 +86,16 @@ test("worker issues a private task token and requires it for reads and cancellat
   assert.equal(cancel.status, 200);
   assert.equal((await cancel.json()).task.status, "cancelled");
 });
+
+test("isolated test mode blocks GitHub bridge and APK build routes", async () => {
+  const env = makeEnv();
+  env.TEST_MODE = "true";
+  const github = await worker.fetch(new Request("https://nebras.test/api/github"), env, {});
+  assert.equal(github.status, 404);
+  const build = await worker.fetch(new Request("https://nebras.test/api/build", {
+    method: "POST",
+    headers: appHeaders,
+    body: JSON.stringify({ idea: "إنشاء تطبيق تجريبي لإدارة المهام" }),
+  }), env, {});
+  assert.equal(build.status, 404);
+});
