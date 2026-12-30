@@ -126,7 +126,7 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     // Test-only deployments must not trigger GitHub Actions or APK builds.
-    if (env.TEST_MODE === "true" && (url.pathname === "/api/github" || url.pathname === "/api/build")) {
+    if (env.TEST_MODE === "true" && (url.pathname === "/api/github" || url.pathname === "/api/build" || url.pathname === "/api/status")) {
       return json({ error: "هذه الخدمة معطلة في بيئة الاختبار المعزولة." }, 404);
     }
     if (url.pathname === "/api/github") return handleGithubRequest(request, env);
