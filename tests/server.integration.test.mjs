@@ -100,3 +100,27 @@ test("server integration: create, authorize, execute, persist and retrieve a tas
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("daily quota claims are atomic under concurrent requests", async () => {
+  const storage = durableStorage();
+  const counter = new Counter({ storage });
+  const requests = Array.from({ length: 20 }, () =>
+    counter.fetch(new Request("https://counter/take?limit=1")));
+  const responses = await Promise.all(requests);
+  assert.equal(responses.filter((response) => response.status === 200).length, 1);
+  assert.equal(responses.filter((response) => response.status === 429).length, 19);
+});
+
+test("daily quota refund releases exactly one claimed slot", async () => {
+  const storage = durableStorage();
+  const counter = new Counter({ storage });
+  const first = await counter.fetch(new Request("https://counter/take?limit=1"));
+  assert.equal(first.status, 200);
+  const blocked = await counter.fetch(new Request("https://counter/take?limit=1"));
+  assert.equal(blocked.status, 429);
+  const refund = await counter.fetch(new Request("https://counter/refund?limit=1"));
+  assert.equal(refund.status, 200);
+  const available = await counter.fetch(new Request("https://counter/take?limit=1"));
+  assert.equal(available.status, 200);
+});
