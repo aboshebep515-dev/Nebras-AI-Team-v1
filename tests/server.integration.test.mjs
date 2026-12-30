@@ -173,3 +173,26 @@ test("global task quota cannot be bypassed by changing IP addresses", async () =
   const second = await worker.fetch(makeRequest(secondId, "198.51.100.2"), env, {});
   assert.equal(second.status, 429);
 });
+
+test("global chat quota cannot be bypassed by changing IP addresses", async () => {
+  const { env } = integrationEnv();
+  env.DAILY_LIMIT = "1";
+  env.DAILY_GLOBAL_LIMIT = "1";
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    candidates: [{ content: { parts: [{ text: "رد تجريبي" }] } }],
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  const request = (ip) => new Request("https://nebras.test/api/chat", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-app-code": env.APP_CODE, "CF-Connecting-IP": ip },
+    body: JSON.stringify({ room: "nebras", messages: [{ kind: "user", text: "اختبار الحد الإجمالي للرسائل" }] }),
+  });
+  try {
+    const first = await worker.fetch(request("192.0.2.10"), env, {});
+    assert.equal(first.status, 200);
+    const second = await worker.fetch(request("198.51.100.20"), env, {});
+    assert.equal(second.status, 429);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
