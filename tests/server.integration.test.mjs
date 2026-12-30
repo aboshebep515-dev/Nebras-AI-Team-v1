@@ -103,7 +103,7 @@ test("server integration: create, authorize, execute, persist and retrieve a tas
     await stored.object.alarm();
 
     const read = await worker.fetch(new Request(taskUrl, {
-      headers: { "x-app-code": env.APP_CODE, "x-task-token": payload.ownerToken },
+      headers: { "x-app-code": env.APP_CODE, "x-task-token": ownerToken },
     }), env, {});
     assert.equal(read.status, 200);
     const current = (await read.json()).task;
