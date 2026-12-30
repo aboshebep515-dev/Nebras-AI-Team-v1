@@ -41,17 +41,28 @@ async function tasks(request, env) {
     const quota = await take(env, "task:" + (request.headers.get("CF-Connecting-IP") || "unknown"), limit);
     if (!quota.ok) return json({ error: `انتهت مهام الفريق المجانية اليوم (${limit}). حاول غدًا.` }, 429);
     const id = crypto.randomUUID().replaceAll("-", "").slice(0, 32);
+    const ownerToken = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const tokenBytes = new TextEncoder().encode(ownerToken);
+    const tokenDigest = await crypto.subtle.digest("SHA-256", tokenBytes);
+    const ownerTokenHash = Array.from(new Uint8Array(tokenDigest), (byte) => byte.toString(16).padStart(2, "0")).join("");
     const stub = env.TASKS.get(env.TASKS.idFromName(id));
     const created = await stub.fetch("https://task/create", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, idea }),
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, idea, ownerTokenHash }),
     });
-    if (!created.ok) await quota.refund();
-    return new Response(created.body, { status: created.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+    if (!created.ok) {
+      await quota.refund();
+      return new Response(created.body, { status: created.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+    }
+    const payload = await created.json().catch(() => ({}));
+    return json({ ...payload, ownerToken }, created.status);
   }
   if (!match) return json({ error: "المهمة غير موجودة." }, 404);
+  const taskToken = request.headers.get("x-task-token") || "";
+  if (!/^[a-f0-9]{64}$/.test(taskToken)) return json({ error: "رمز المهمة مفقود أو غير صالح." }, 403);
   const stub = env.TASKS.get(env.TASKS.idFromName(match[1]));
-  if (match[2] && request.method === "POST") return stub.fetch("https://task/cancel", { method: "POST" });
-  if (request.method === "GET") return stub.fetch("https://task/task");
+  const headers = { "x-task-token": taskToken };
+  if (match[2] && request.method === "POST") return stub.fetch("https://task/cancel", { method: "POST", headers });
+  if (request.method === "GET") return stub.fetch("https://task/task", { headers });
   return json({ error: "طريقة غير مسموحة." }, 405);
 }
 
