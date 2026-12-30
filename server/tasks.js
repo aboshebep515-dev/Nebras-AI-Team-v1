@@ -113,23 +113,50 @@ export class TeamTask {
   }
 
   async alarm() {
-    const task = await this.storage.get("task");
-    if (!task || !["queued", "running"].includes(task.status)) return;
-    const stage = STAGES[task.stageIndex];
-    if (!stage) {
-      task.status = "completed";
-      task.currentStage = "اكتملت المهمة";
-      task.updatedAt = new Date().toISOString();
-      await this.storage.put("task", task);
+    const now = Date.now();
+    const leaseMs = 10 * 60 * 1000;
+    const claimId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+      (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+    // Claim atomically: overlapping or duplicate alarms must not start the same stage.
+    const claimed = await this.storage.transaction(async (txn) => {
+      const current = await txn.get("task");
+      if (!current || !["queued", "running"].includes(current.status)) return null;
+      if (current.status === "running" && current.leaseUntil > now) return { busyUntil: current.leaseUntil };
+      const stage = STAGES[current.stageIndex];
+      if (!stage) {
+        current.status = "completed";
+        current.currentStage = "اكتملت المهمة";
+        current.updatedAt = new Date().toISOString();
+        delete current.leaseId;
+        delete current.leaseUntil;
+        await txn.put("task", current);
+        return { completed: true };
+      }
+      current.status = "running";
+      current.currentStage = stage.label;
+      current.leaseId = claimId;
+      current.leaseUntil = now + leaseMs;
+      current.updatedAt = new Date().toISOString();
+      current.history.push({ stage: stage.label, status: "running", at: current.updatedAt });
+      await txn.put("task", current);
+      return { task: current, stage };
+    });
+
+    if (!claimed) return;
+    if (claimed.completed) {
+      await this.storage.deleteAlarm();
+      return;
+    }
+    if (claimed.busyUntil) {
+      await this.storage.setAlarm(claimed.busyUntil);
       return;
     }
 
-    task.status = "running";
-    task.currentStage = stage.label;
-    task.updatedAt = new Date().toISOString();
-    task.history.push({ stage: stage.label, status: "running", at: task.updatedAt });
-    await this.storage.put("task", task);
-
+    const task = claimed.task;
+    const stage = claimed.stage;
+    // A lease alarm recovers a stage if the isolate dies before it commits a result.
+    await this.storage.setAlarm(task.leaseUntil);
     const prior = STAGES.slice(0, task.stageIndex)
       .map((item) => "### " + item.label + "\n" + (task.outputs[item.id] || ""))
       .join("\n\n");
@@ -150,10 +177,9 @@ export class TeamTask {
         },
       );
       const data = await response.json().catch(() => ({}));
-
-      // قد يضغط المستخدم «إلغاء» أثناء انتظار Gemini؛ لا تسمح لنتيجة متأخرة بإحياء المهمة.
       const latest = await this.storage.get("task");
-      if (!latest || latest.status === "cancelled" || latest.status === "failed" || latest.status === "completed") return;
+      // Ignore stale responses, including results arriving after cancellation or lease takeover.
+      if (!latest || latest.status !== "running" || latest.leaseId !== claimId) return;
 
       const result = (data.candidates?.[0]?.content?.parts || [])
         .filter((part) => !part.thought).map((part) => part.text || "").join("").trim();
@@ -164,7 +190,10 @@ export class TeamTask {
         task.error = reason;
         task.updatedAt = new Date().toISOString();
         task.history.push({ stage: stage.label, status: "failed", at: task.updatedAt, reason });
+        delete task.leaseId;
+        delete task.leaseUntil;
         await this.storage.put("task", task);
+        await this.storage.deleteAlarm();
         return;
       }
 
@@ -173,6 +202,8 @@ export class TeamTask {
       task.stageIndex += 1;
       task.attempts = 0;
       task.error = null;
+      delete task.leaseId;
+      delete task.leaseUntil;
       task.updatedAt = new Date().toISOString();
       task.history.push({ stage: stage.label, status: "completed", at: task.updatedAt });
       if (task.stageIndex >= STAGES.length) {
@@ -184,14 +215,16 @@ export class TeamTask {
       }
       await this.storage.put("task", task);
       if (task.status === "queued") await this.storage.setAlarm(Date.now() + 1000);
+      else await this.storage.deleteAlarm();
     } catch (error) {
-      // لا تُعد جدولة مهمة ألغاها المستخدم أثناء طلب Gemini.
       const latest = await this.storage.get("task");
-      if (!latest || latest.status === "cancelled" || latest.status === "failed" || latest.status === "completed") return;
+      if (!latest || latest.status !== "running" || latest.leaseId !== claimId) return;
       task.attempts = (task.attempts || 0) + 1;
       task.error = String(error?.message || "تعذر تنفيذ المرحلة.");
       task.updatedAt = new Date().toISOString();
       task.history.push({ stage: stage.label, status: "retry", attempt: task.attempts, at: task.updatedAt, reason: task.error });
+      delete task.leaseId;
+      delete task.leaseUntil;
       if (task.attempts >= 3) {
         task.status = "failed";
         task.history.push({ stage: stage.label, status: "failed", at: task.updatedAt, reason: task.error });
@@ -200,6 +233,7 @@ export class TeamTask {
       }
       await this.storage.put("task", task);
       if (task.status === "queued") await this.storage.setAlarm(Date.now() + [10000, 30000, 90000][task.attempts - 1]);
+      else await this.storage.deleteAlarm();
     }
   }
 }
