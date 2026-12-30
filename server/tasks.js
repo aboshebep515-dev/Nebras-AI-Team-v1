@@ -28,6 +28,7 @@ const STAGES = [
 
 const TASK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const GEMINI_TIMEOUT_MS = 7 * 60 * 1000;
+const taskExpiry = (task) => Date.parse(task.expiresAt || (Date.parse(task.createdAt) + TASK_TTL_MS));
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -60,7 +61,7 @@ function publicTask(task) {
     error: task.error || null,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
-    expiresAt: task.expiresAt,
+    expiresAt: new Date(taskExpiry(task)).toISOString(),
   };
 }
 
@@ -90,7 +91,7 @@ export class TeamTask {
       };
       const outcome = await this.storage.transaction(async (txn) => {
         const existing = await txn.get("task");
-        if (existing && Date.parse(existing.expiresAt || existing.createdAt) > nowMs) {
+        if (existing && taskExpiry(existing) > nowMs) {
           if (existing.id !== id || existing.ownerTokenHash !== body.ownerTokenHash) {
             return { conflict: true, task: null };
           }
@@ -107,7 +108,7 @@ export class TeamTask {
     if (request.method === "GET" && url.pathname === "/task") {
       const task = await this.storage.get("task");
       if (!task) return json({ task: null });
-      if (Date.parse(task.expiresAt || task.createdAt) <= Date.now()) {
+      if (taskExpiry(task) <= Date.now()) {
         await this.storage.delete("task");
         await this.storage.deleteAlarm();
         return json({ error: "انتهت صلاحية المهمة وتم تنظيف بياناتها." }, 410);
@@ -123,7 +124,7 @@ export class TeamTask {
       const result = await this.storage.transaction(async (txn) => {
         const task = await txn.get("task");
         if (!task) return { status: 404, body: { error: "المهمة غير موجودة." } };
-        if (Date.parse(task.expiresAt || task.createdAt) <= Date.now()) {
+        if (taskExpiry(task) <= Date.now()) {
           await txn.delete("task");
           return { status: 410, body: { error: "انتهت صلاحية المهمة وتم تنظيف بياناتها." } };
         }
@@ -156,7 +157,7 @@ export class TeamTask {
     const claimed = await this.storage.transaction(async (txn) => {
       const current = await txn.get("task");
       if (!current) return null;
-      if (Date.parse(current.expiresAt || current.createdAt) <= now) {
+      if (taskExpiry(current) <= now) {
         await txn.delete("task");
         return { expired: true };
       }
