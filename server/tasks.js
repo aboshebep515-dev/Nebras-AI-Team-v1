@@ -31,6 +31,18 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), {
   headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
 });
 
+async function tokenDigest(token) {
+  const bytes = new TextEncoder().encode(String(token || ""));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function ownsTask(task, request) {
+  const token = request.headers.get("x-task-token") || "";
+  if (!task?.ownerTokenHash || !/^[a-f0-9]{64}$/.test(token)) return false;
+  return (await tokenDigest(token)) === task.ownerTokenHash;
+}
+
 function publicTask(task) {
   if (!task) return null;
   return {
@@ -61,14 +73,15 @@ export class TeamTask {
       const body = await request.json().catch(() => ({}));
       const id = String(body.id || "");
       const idea = String(body.idea || "").trim();
-      if (!/^[a-f0-9]{32}$/.test(id) || idea.length < 10 || idea.length > 4000) {
+      if (!/^[a-f0-9]{32}$/.test(id) || idea.length < 10 || idea.length > 4000 ||
+          !/^[a-f0-9]{64}$/.test(String(body.ownerTokenHash || ""))) {
         return json({ error: "بيانات المهمة غير صالحة." }, 400);
       }
       const existing = await this.storage.get("task");
       if (existing) return json({ task: publicTask(existing) }, 200);
       const now = new Date().toISOString();
       const task = {
-        id, idea, status: "queued", stageIndex: 0, currentStage: STAGES[0].label,
+        id, idea, ownerTokenHash: body.ownerTokenHash, status: "queued", stageIndex: 0, currentStage: STAGES[0].label,
         completedStages: 0, outputs: {}, history: [{ stage: STAGES[0].label, status: "queued", at: now }],
         attempts: 0, error: null, createdAt: now, updatedAt: now,
       };
@@ -78,12 +91,16 @@ export class TeamTask {
     }
 
     if (request.method === "GET" && url.pathname === "/task") {
-      return json({ task: publicTask(await this.storage.get("task")) });
+      const task = await this.storage.get("task");
+      if (!task) return json({ task: null });
+      if (!(await ownsTask(task, request))) return json({ error: "رمز المهمة غير صحيح." }, 403);
+      return json({ task: publicTask(task) });
     }
 
     if (request.method === "POST" && url.pathname === "/cancel") {
       const task = await this.storage.get("task");
       if (!task) return json({ error: "المهمة غير موجودة." }, 404);
+      if (!(await ownsTask(task, request))) return json({ error: "رمز المهمة غير صحيح." }, 403);
       if (task.status === "completed" || task.status === "failed") return json({ task: publicTask(task) });
       task.status = "cancelled";
       task.updatedAt = new Date().toISOString();
