@@ -114,6 +114,7 @@ export class TeamTask {
         return json({ error: "انتهت صلاحية المهمة وتم تنظيف بياناتها." }, 410);
       }
       if (!(await ownsTask(task, request))) return json({ error: "رمز المهمة غير صحيح." }, 403);
+      if (["completed", "failed", "cancelled"].includes(task.status)) await this.storage.setAlarm(taskExpiry(task));
       return json({ task: publicTask(task) });
     }
 
@@ -138,9 +139,10 @@ export class TeamTask {
         await txn.put("task", task);
         return { status: 200, body: { task: publicTask(task) } };
       });
-      if (result.body.task?.status === "cancelled") {
+      if (result.status === 410) await this.storage.deleteAlarm();
+      if (result.body.task && ["completed", "failed", "cancelled"].includes(result.body.task.status)) {
         const current = await this.storage.get("task");
-        if (current?.expiresAt) await this.storage.setAlarm(Date.parse(current.expiresAt));
+        if (current) await this.storage.setAlarm(taskExpiry(current));
       }
       return json(result.body, result.status);
     }
