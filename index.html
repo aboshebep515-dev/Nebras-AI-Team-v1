@@ -7,8 +7,10 @@
 <title>فريق نبراس AI</title></head>
 <body><main class="app">
 <header class="topbar"><div><div class="brand">فريق نبراس <span>AI</span></div><div class="subbrand">فريقك الذكي لإنجاز أعمالك</div></div><button class="icon-button" id="homeButton" aria-label="الرئيسية">⌂</button></header>
-<section class="chat-area"><div class="welcome" id="welcome"><div class="lantern">ن</div><h1 id="roomTitle">مرحبًا بك في نبراس</h1><p id="roomDescription">أنا نبراس، مدير فريقك الذكي. أخبرني ماذا تريد أن ننجز اليوم؟</p></div><div class="messages" id="messages" aria-live="polite"></div></section>
+<section class="chat-area"><div class="welcome" id="welcome"><div class="lantern">ن</div><h1 id="roomTitle">مرحبًا بك في نبراس</h1><p id="roomDescription">أنا نبراس، مدير فريقك الذكي. أخبرني ماذا تريد أن ننجز اليوم؟</p></div><div class="messages" id="messages" aria-live="polite"></div>
+<section class="task-panel" id="taskPanel" hidden aria-live="polite"><div class="task-panel-head"><strong id="taskTitle">مهمة فريق نبراس</strong><button type="button" id="cancelTaskButton">إلغاء</button></div><p id="taskStatus">بانتظار البدء...</p><div class="task-progress"><span id="taskProgressBar"></span></div><div id="taskResults"></div></section></section>
 <button type="button" class="build" id="buildButton">🚀 ابنِ APK من فكرتي</button>
+<button type="button" class="team-task-button" id="teamTaskButton">🤝 شغّل فريق الوكلاء</button>
 <form class="composer" id="composer"><label class="sr-only" for="messageInput">اكتب رسالتك</label><textarea id="messageInput" rows="1" placeholder="اسأل نبراس..." maxlength="5000"></textarea><button type="submit" aria-label="إرسال">➤</button></form>
 <div class="notice" id="notice">لا تكتب أسرارًا أو بيانات شخصية. الردود قد تخطئ.</div>
 <nav class="team-bar" aria-label="أعضاء الفريق">
