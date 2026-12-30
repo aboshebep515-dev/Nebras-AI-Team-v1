@@ -14,6 +14,7 @@ function makeEnv() {
         const storage = {
           get: async (key) => values.get(key),
           put: async (key, value) => values.set(key, structuredClone(value)),
+          delete: async (key) => values.delete(key),
           transaction: async (callback) => {
             let release;
             const previous = transactionTail;
