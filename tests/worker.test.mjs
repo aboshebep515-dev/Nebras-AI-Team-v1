@@ -48,28 +48,42 @@ function makeEnv() {
 
 const appHeaders = { "content-type": "application/json", "x-app-code": "test-app-code" };
 
-test("worker issues a private task token and requires it for reads and cancellation", async () => {
+test("worker supports retry-safe task creation with a client-held private token", async () => {
   const env = makeEnv();
-  const created = await worker.fetch(new Request("https://nebras.test/api/tasks", {
+  const taskId = "a".repeat(32);
+  const ownerToken = "c".repeat(64);
+  const createRequest = () => new Request("https://nebras.test/api/tasks", {
     method: "POST",
-    headers: appHeaders,
-    body: JSON.stringify({ idea: "أنشئ تطبيقًا لإدارة المهام اليومية" }),
-  }), env, {});
+    headers: { ...appHeaders, "x-task-token": ownerToken },
+    body: JSON.stringify({ id: taskId, idea: "أنشئ تطبيقًا لإدارة المهام اليومية" }),
+  });
+  const created = await worker.fetch(createRequest(), env, {});
   assert.equal(created.status, 202);
   const payload = await created.json();
-  assert.match(payload.ownerToken, /^[a-f0-9]{64}$/);
-  assert.equal(payload.task.id.length, 32);
+  assert.equal(payload.task.id, taskId);
+  assert.equal("ownerToken" in payload, false);
   assert.equal("ownerTokenHash" in payload.task, false);
 
-  const url = "https://nebras.test/api/tasks/" + payload.task.id;
+  const retried = await worker.fetch(createRequest(), env, {});
+  assert.equal(retried.status, 200);
+  assert.equal((await retried.json()).task.id, taskId);
+
+  const conflict = await worker.fetch(new Request("https://nebras.test/api/tasks", {
+    method: "POST",
+    headers: { ...appHeaders, "x-task-token": "d".repeat(64) },
+    body: JSON.stringify({ id: taskId, idea: "أنشئ تطبيقًا لإدارة المهام اليومية" }),
+  }), env, {});
+  assert.equal(conflict.status, 409);
+
+  const url = "https://nebras.test/api/tasks/" + taskId;
   const denied = await worker.fetch(new Request(url, { headers: appHeaders }), env, {});
   assert.equal(denied.status, 403);
 
   const allowed = await worker.fetch(new Request(url, {
-    headers: { ...appHeaders, "x-task-token": payload.ownerToken },
+    headers: { ...appHeaders, "x-task-token": ownerToken },
   }), env, {});
   assert.equal(allowed.status, 200);
-  assert.equal((await allowed.json()).task.id, payload.task.id);
+  assert.equal((await allowed.json()).task.id, taskId);
 
   const wrongCancel = await worker.fetch(new Request(url + "/cancel", {
     method: "POST",
@@ -80,7 +94,7 @@ test("worker issues a private task token and requires it for reads and cancellat
 
   const cancel = await worker.fetch(new Request(url + "/cancel", {
     method: "POST",
-    headers: { ...appHeaders, "x-task-token": payload.ownerToken },
+    headers: { ...appHeaders, "x-task-token": ownerToken },
     body: "{}",
   }), env, {});
   assert.equal(cancel.status, 200);
