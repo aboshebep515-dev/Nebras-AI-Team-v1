@@ -1,0 +1,71 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import worker, { TeamTask } from "../server/worker.js";
+
+function makeEnv() {
+  const env = { APP_CODE: "test-app-code", GEMINI_API_KEY: "unused" };
+  const objects = new Map();
+  env.TASKS = {
+    idFromName: (id) => id,
+    get: (id) => {
+      if (!objects.has(id)) {
+        const values = new Map();
+        const storage = {
+          get: async (key) => values.get(key),
+          put: async (key, value) => values.set(key, structuredClone(value)),
+          setAlarm: async () => {},
+          deleteAlarm: async () => {},
+        };
+        const object = new TeamTask({ storage }, env);
+        objects.set(id, { fetch: (request) => object.fetch(request), values });
+      }
+      return objects.get(id);
+    },
+  };
+  env.COUNTER = {
+    idFromName: (key) => key,
+    get: () => ({
+      fetch: async (url) => new Response("0", { status: 200 }),
+    }),
+  };
+  return env;
+}
+
+const appHeaders = { "content-type": "application/json", "x-app-code": "test-app-code" };
+
+test("worker issues a private task token and requires it for reads and cancellation", async () => {
+  const env = makeEnv();
+  const created = await worker.fetch(new Request("https://nebras.test/api/tasks", {
+    method: "POST",
+    headers: appHeaders,
+    body: JSON.stringify({ idea: "أنشئ تطبيقًا لإدارة المهام اليومية" }),
+  }), env, {});
+  assert.equal(created.status, 202);
+  const payload = await created.json();
+  assert.match(payload.ownerToken, /^[a-f0-9]{64}$/);
+  assert.equal(payload.task.id.length, 32);
+  assert.equal("ownerTokenHash" in payload.task, false);
+
+  const url = "https://nebras.test/api/tasks/" + payload.task.id;
+  const denied = await worker.fetch(new Request(url, { headers: appHeaders }), env, {});
+  assert.equal(denied.status, 403);
+
+  const allowed = await worker.fetch(new Request(url, {
+    headers: { ...appHeaders, "x-task-token": payload.ownerToken },
+  }), env, {});
+  assert.equal(allowed.status, 200);
+  assert.equal((await allowed.json()).task.id, payload.task.id);
+
+  const wrongCancel = await worker.fetch(new Request(url + "/cancel", {
+    method: "POST",
+    headers: { ...appHeaders, "x-task-token": "f".repeat(64) },
+  }), env, {});
+  assert.equal(wrongCancel.status, 403);
+
+  const cancel = await worker.fetch(new Request(url + "/cancel", {
+    method: "POST",
+    headers: { ...appHeaders, "x-task-token": payload.ownerToken },
+  }), env, {});
+  assert.equal(cancel.status, 200);
+  assert.equal((await cancel.json()).task.status, "cancelled");
+});
