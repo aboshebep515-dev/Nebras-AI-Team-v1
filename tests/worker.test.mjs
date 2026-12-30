@@ -23,6 +23,7 @@ function makeEnv() {
               return await callback({
                 get: async (key) => values.get(key),
                 put: async (key, value) => values.set(key, structuredClone(value)),
+                delete: async (key) => values.delete(key),
               });
             } finally {
               release();
@@ -114,4 +115,24 @@ test("isolated test mode blocks GitHub bridge and APK build routes", async () =>
   assert.equal(build.status, 404);
   const status = await worker.fetch(new Request("https://nebras.test/api/status?id=a123456789abc"), env, {});
   assert.equal(status.status, 404);
+});
+
+test("worker recreates an expired task with the same recovery identity", async () => {
+  const env = makeEnv();
+  const taskId = "e".repeat(32);
+  const ownerToken = "c".repeat(64);
+  const headers = { ...appHeaders, "x-task-token": ownerToken };
+  const createRequest = () => new Request("https://nebras.test/api/tasks", {
+    method: "POST", headers,
+    body: JSON.stringify({ id: taskId, idea: "إعادة إنشاء مهمة انتهت صلاحيتها" }),
+  });
+  const first = await worker.fetch(createRequest(), env, {});
+  assert.equal(first.status, 202);
+  const stub = env.TASKS.get(taskId);
+  const task = await stub.values.get("task");
+  task.expiresAt = new Date(Date.now() - 1000).toISOString();
+  await stub.values.set("task", task);
+  const recreated = await worker.fetch(createRequest(), env, {});
+  assert.equal(recreated.status, 202);
+  assert.ok((await recreated.json()).task.expiresAt > new Date().toISOString());
 });
