@@ -61,7 +61,7 @@ export class TeamTask {
       const body = await request.json().catch(() => ({}));
       const id = String(body.id || "");
       const idea = String(body.idea || "").trim();
-      if (!/^[a-f0-9]{16}$/.test(id) || idea.length < 10 || idea.length > 4000) {
+      if (!/^[a-f0-9]{32}$/.test(id) || idea.length < 10 || idea.length > 4000) {
         return json({ error: "بيانات المهمة غير صالحة." }, 400);
       }
       const existing = await this.storage.get("task");
