@@ -137,3 +137,21 @@ test("worker recreates an expired task with the same recovery identity", async (
   assert.equal(recreated.status, 202);
   assert.ok((await recreated.json()).task.expiresAt > new Date().toISOString());
 });
+
+
+test("global task quota is disabled by default unless explicitly configured", async () => {
+  const env = makeEnv();
+  const create = (id, ip) => new Request("https://nebras.test/api/tasks", {
+    method: "POST",
+    headers: {
+      ...appHeaders,
+      "x-task-token": id[0].repeat(64),
+      "CF-Connecting-IP": ip,
+    },
+    body: JSON.stringify({ id, idea: "اختبار عدم فرض سقف إجمالي افتراضي" }),
+  });
+  const first = await worker.fetch(create("1".repeat(32), "192.0.2.1"), env, {});
+  const second = await worker.fetch(create("2".repeat(32), "198.51.100.2"), env, {});
+  assert.equal(first.status, 202);
+  assert.equal(second.status, 202);
+});
