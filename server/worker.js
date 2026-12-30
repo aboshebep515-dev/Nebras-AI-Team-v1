@@ -202,8 +202,20 @@ export default {
     const limit = Number(env.DAILY_LIMIT) || 5;
     const quota = await take(env, request.headers.get("CF-Connecting-IP") || "unknown", limit);
     if (!quota.ok) return json({ error: `انتهت رسائلك المجانية اليوم (${limit}). عد غدًا.` }, 429);
+    const globalLimit = Number(env.DAILY_GLOBAL_LIMIT) || 0;
+    let globalQuota = null;
+    if (globalLimit > 0) {
+      globalQuota = await take(env, "chat:global", globalLimit);
+      if (!globalQuota.ok) {
+        await quota.refund();
+        return json({ error: "وصلت الخدمة إلى الحد اليومي الإجمالي للرسائل." }, 429);
+      }
+    }
     const { remaining } = quota;
-    const fail = async (error, status) => { await quota.refund(); return json({ error }, status); };
+    const fail = async (error, status) => {
+      await Promise.all([quota.refund(), ...(globalQuota ? [globalQuota.refund()] : [])]);
+      return json({ error }, status);
+    };
     try {
       const { res, data, text: reply } = await gemini(env, system, contents);
       if (res.status === 429) return fail("انتهت الحصة المجانية مؤقتًا، حاول لاحقًا.", 429);
