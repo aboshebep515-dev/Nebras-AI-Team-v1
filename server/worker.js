@@ -37,24 +37,47 @@ async function tasks(request, env) {
   if (request.method === "POST" && url.pathname === "/api/tasks") {
     const idea = String(body.idea || "").trim();
     if (idea.length < 10 || idea.length > 4000) return json({ error: "اكتب فكرة من 10 إلى 4000 حرف." }, 400);
-    const limit = Number(env.DAILY_TASK_LIMIT) || 1;
-    const quota = await take(env, "task:" + (request.headers.get("CF-Connecting-IP") || "unknown"), limit);
-    if (!quota.ok) return json({ error: `انتهت مهام الفريق المجانية اليوم (${limit}). حاول غدًا.` }, 429);
-    const id = crypto.randomUUID().replaceAll("-", "").slice(0, 32);
-    const ownerToken = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const id = String(body.id || "");
+    const ownerToken = request.headers.get("x-task-token") || "";
+    if (!/^[a-f0-9]{32}$/.test(id) || !/^[a-f0-9]{64}$/.test(ownerToken)) {
+      return json({ error: "بيانات استعادة المهمة غير صالحة." }, 400);
+    }
     const tokenBytes = new TextEncoder().encode(ownerToken);
     const tokenDigest = await crypto.subtle.digest("SHA-256", tokenBytes);
     const ownerTokenHash = Array.from(new Uint8Array(tokenDigest), (byte) => byte.toString(16).padStart(2, "0")).join("");
     const stub = env.TASKS.get(env.TASKS.idFromName(id));
+
+    // First make the task creation idempotent. A retry with the same identity
+    // returns the existing task without consuming another daily quota slot.
+    const existing = await stub.fetch("https://task/task", {
+      headers: { "x-task-token": ownerToken },
+    });
+    if (existing.ok) {
+      const payload = await existing.json();
+      return json(payload, 200);
+    }
+    if (existing.status !== 404 && existing.status !== 403) {
+      return new Response(existing.body, { status: existing.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+    }
+    if (existing.status === 403) {
+      return json({ error: "معرّف المهمة مستخدم برمز استعادة مختلف." }, 409);
+    }
+
+    const limit = Number(env.DAILY_TASK_LIMIT) || 1;
+    const quota = await take(env, "task:" + (request.headers.get("CF-Connecting-IP") || "unknown"), limit);
+    if (!quota.ok) return json({ error: `انتهت مهام الفريق المجانية اليوم (${limit}). حاول غدًا.` }, 429);
     const created = await stub.fetch("https://task/create", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, idea, ownerTokenHash }),
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id, idea, ownerTokenHash }),
     });
     if (!created.ok) {
       await quota.refund();
       return new Response(created.body, { status: created.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
     const payload = await created.json().catch(() => ({}));
-    return json({ ...payload, ownerToken }, created.status);
+    if (created.status === 200) await quota.refund();
+    return json(payload, created.status);
   }
   if (!match) return json({ error: "المهمة غير موجودة." }, 404);
   const taskToken = request.headers.get("x-task-token") || "";
