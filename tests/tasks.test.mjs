@@ -210,15 +210,15 @@ test("expired tasks are deleted and their identifiers can be safely reused", asy
   assert.ok((await recreated.json()).task.expiresAt);
 });
 
-test("terminal tasks schedule automatic cleanup at their expiry", async () => {
+test("the task alarm deletes expired records", async () => {
   const h = harness();
   await h.object.fetch(create());
   const task = await h.values.get("task");
-  task.status = "completed";
-  task.expiresAt = new Date(Date.now() + 60000).toISOString();
+  task.expiresAt = new Date(Date.now() - 1000).toISOString();
   await h.storage.put("task", task);
   await h.object.alarm();
-  assert.equal(h.alarmAt, Date.parse(task.expiresAt));
+  assert.equal(await h.values.get("task"), undefined);
+  assert.equal(h.alarmAt, null);
 });
 
 test("Gemini requests have a bounded timeout shorter than the task lease", async () => {
