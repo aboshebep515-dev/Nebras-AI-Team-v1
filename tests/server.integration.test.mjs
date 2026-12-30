@@ -10,6 +10,7 @@ function durableStorage() {
     values,
     get: async (key) => values.get(key),
     put: async (key, value) => { if (value === undefined && key && typeof key === "object") { for (const [k, v] of Object.entries(key)) values.set(k, structuredClone(v)); } else values.set(key, structuredClone(value)); },
+    delete: async (key) => values.delete(key),
     transaction: async (callback) => {
       let release;
       const previous = tail;
@@ -19,6 +20,7 @@ function durableStorage() {
         return await callback({
           get: async (key) => values.get(key),
           put: async (key, value) => values.set(key, structuredClone(value)),
+          delete: async (key) => values.delete(key),
         });
       } finally { release(); }
     },
