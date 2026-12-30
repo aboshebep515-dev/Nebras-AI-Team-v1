@@ -123,7 +123,7 @@ async function buildApp() {
 
 const taskLabels = ["الباحث", "المصمم", "المبرمج", "المراجع", "الناشر"];
 let taskPolling = false;
-const storedTaskRecovery = readTaskRecovery();
+let storedTaskRecovery = readTaskRecovery();
 let activeTaskId = storedTaskRecovery?.id || read("nebras-task-id") || "";
 let activeTaskToken = storedTaskRecovery?.token || read("nebras-task-token") || "";
 if (!activeTaskToken || !/^[a-f0-9]{64}$/.test(activeTaskToken)) {
@@ -277,7 +277,8 @@ async function startTeamTask() {
     if (!data?.task?.id || data.task.id !== activeTaskId) {
       throw lastError || new Error("لم يؤكد الخادم إنشاء المهمة.");
     }
-    write("nebras-task-recovery", JSON.stringify({ id: activeTaskId, token: activeTaskToken, idea: "" }));
+    storedTaskRecovery = { id: activeTaskId, token: activeTaskToken, idea: "" };
+    write("nebras-task-recovery", JSON.stringify(storedTaskRecovery));
     write("nebras-task-pending-idea", "");
     renderTask(data.task);
     pollTeamTask();
