@@ -20,7 +20,7 @@ const create = (id = "a".repeat(32), idea = "أنشئ تطبيقًا لإدار�
   new Request("https://task/create", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ id, idea }),
+    body: JSON.stringify({ id, idea, ownerTokenHash: "c".repeat(64) }),
   });
 
 test("task runs all five stages and persists each result", async () => {
@@ -37,7 +37,7 @@ test("task runs all five stages and persists each result", async () => {
     const created = await h.object.fetch(create());
     assert.equal(created.status, 202);
     for (let i = 0; i < 5; i += 1) await h.fire();
-    const response = await h.object.fetch(new Request("https://task/task"));
+    const response = await h.object.fetch(new Request("https://task/task", { headers: { "x-task-token": "c".repeat(64) } }));
     const { task } = await response.json();
     assert.equal(task.status, "completed");
     assert.equal(task.completedStages, 5);
@@ -60,10 +60,24 @@ test("task identifiers and input are validated", async () => {
 test("cancel stops a queued task and removes its alarm", async () => {
   const h = harness();
   await h.object.fetch(create());
-  const cancelled = await h.object.fetch(new Request("https://task/cancel", { method: "POST" }));
+  const cancelled = await h.object.fetch(new Request("https://task/cancel", { method: "POST", headers: { "x-task-token": "c".repeat(64) } }));
   const { task } = await cancelled.json();
   assert.equal(task.status, "cancelled");
   assert.equal(h.alarmAt, null);
+});
+
+test("task reads and cancellation reject a different owner token", async () => {
+  const h = harness();
+  await h.object.fetch(create());
+  const read = await h.object.fetch(new Request("https://task/task", {
+    headers: { "x-task-token": "d".repeat(64) },
+  }));
+  assert.equal(read.status, 403);
+  const cancel = await h.object.fetch(new Request("https://task/cancel", {
+    method: "POST", headers: { "x-task-token": "d".repeat(64) },
+  }));
+  assert.equal(cancel.status, 403);
+  assert.equal((await h.values.get("task")).status, "queued");
 });
 
 test("temporary Gemini errors are retried and eventually marked failed", async () => {
