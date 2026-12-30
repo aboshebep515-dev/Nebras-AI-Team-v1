@@ -55,6 +55,8 @@ function openRoom(key) {
     if (on) b.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
   $("buildButton").hidden = key !== "nebras";
+  $("teamTaskButton").hidden = key !== "nebras";
+  $("taskPanel").hidden = key !== "nebras" || !read("nebras-task-id");
   render();
 }
 
@@ -110,6 +112,111 @@ async function buildApp() {
   }
 }
 
+
+const taskLabels = ["الباحث", "المصمم", "المبرمج", "المراجع", "الناشر"];
+let taskPolling = false;
+let activeTaskId = read("nebras-task-id") || "";
+
+function renderTask(task) {
+  if (!task) return;
+  $("taskPanel").hidden = false;
+  $("taskTitle").textContent = "مهمة فريق نبراس";
+  const statusNames = { queued: "قيد الانتظار", running: "قيد التنفيذ", completed: "اكتملت المهمة", failed: "تعذرت المهمة", cancelled: "أُلغيت المهمة" };
+  $("taskStatus").textContent = (statusNames[task.status] || task.status) +
+    (task.currentStage ? " — يعمل الآن: " + task.currentStage : "") +
+    (task.error ? " — " + task.error : "");
+  const total = task.totalStages || taskLabels.length;
+  const done = Math.min(task.completedStages || 0, total);
+  $("taskProgressBar").style.width = Math.round(done / total * 100) + "%";
+  const results = $("taskResults");
+  results.replaceChildren();
+  for (const [key, label] of [["research","الباحث"],["design","المصمم"],["implementation","المبرمج"],["review","المراجع"],["delivery","الناشر"]]) {
+    if (!task.outputs?.[key]) continue;
+    const details = document.createElement("details");
+    details.className = "task-output";
+    const summary = document.createElement("summary");
+    summary.textContent = label + " — اكتمل";
+    const pre = document.createElement("pre");
+    pre.textContent = task.outputs[key];
+    details.append(summary, pre);
+    results.append(details);
+  }
+  $("cancelTaskButton").hidden = ["completed","failed","cancelled"].includes(task.status);
+}
+
+async function taskFetch(path, method = "GET", body) {
+  const call = () => fetch(path, {
+    method,
+    headers: { "content-type": "application/json", "x-app-code": code },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  let response = await call();
+  if (response.status === 401) {
+    code = (prompt("اكتب رمز الدخول") || "").trim();
+    if (code) response = await call();
+    else throw new Error("يلزم رمز الدخول لتشغيل مهام الفريق.");
+  }
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || "تعذر الاتصال بخدمة المهام.");
+  }
+  write("nebras-code", code);
+  return response.json();
+}
+
+async function pollTeamTask() {
+  if (taskPolling || !activeTaskId) return;
+  taskPolling = true;
+  try {
+    while (activeTaskId) {
+      const data = await taskFetch("/api/tasks/" + activeTaskId);
+      const task = data.task;
+      if (!task) throw new Error("لم يتم العثور على المهمة المحفوظة.");
+      renderTask(task);
+      if (["completed","failed","cancelled"].includes(task.status)) {
+        taskPolling = false;
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 12000));
+    }
+  } catch (error) {
+    $("taskStatus").textContent = error.message + " — يمكنك إعادة فتح الصفحة لاستئناف المتابعة.";
+  } finally {
+    taskPolling = false;
+  }
+}
+
+async function startTeamTask() {
+  const idea = input.value.trim() || histories.nebras.findLast((m) => m.kind === "user")?.text || "";
+  if (idea.length < 10) return add("nebras", "اكتب وصف المهمة في خانة الرسالة أولًا.", "system");
+  const button = $("teamTaskButton");
+  button.disabled = true;
+  input.value = "";
+  add("nebras", idea, "user");
+  try {
+    const data = await taskFetch("/api/tasks", "POST", { idea });
+    activeTaskId = data.task?.id || "";
+    if (!activeTaskId) throw new Error("لم يُرجع الخادم معرّف المهمة.");
+    write("nebras-task-id", activeTaskId);
+    renderTask(data.task);
+    pollTeamTask();
+  } catch (error) {
+    add("nebras", error.message, "system");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function cancelTeamTask() {
+  if (!activeTaskId) return;
+  try {
+    const data = await taskFetch("/api/tasks/" + activeTaskId + "/cancel", "POST", {});
+    renderTask(data.task);
+  } catch (error) {
+    $("taskStatus").textContent = error.message;
+  }
+}
+
 async function send(text) {
   const room = current;
   if (busy.has(room)) return false;
@@ -146,6 +253,8 @@ async function send(text) {
 
 document.querySelectorAll(".team-member").forEach((b) => b.addEventListener("click", () => openRoom(b.dataset.room)));
 $("buildButton").addEventListener("click", buildApp);
+$("teamTaskButton").addEventListener("click", startTeamTask);
+$("cancelTaskButton").addEventListener("click", cancelTeamTask);
 $("homeButton").addEventListener("click", () => openRoom("nebras"));
 $("composer").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -157,3 +266,4 @@ $("composer").addEventListener("submit", async (e) => {
 input.addEventListener("input", () => { input.style.height = "42px"; input.style.height = Math.min(input.scrollHeight, 130) + "px"; });
 openRoom("nebras");
 if (read("nebras-pending")) watchBuild(read("nebras-pending"));
+if (activeTaskId) pollTeamTask();
