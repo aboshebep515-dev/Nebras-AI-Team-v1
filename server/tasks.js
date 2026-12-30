@@ -165,7 +165,7 @@ export class TeamTask {
       }
       if (!["queued", "running"].includes(current.status)) return null;
       if (current.status === "running" && current.leaseUntil > now) return { busyUntil: current.leaseUntil };
-      if (current.status === "running" && current.leaseUntil <= now) {
+      if (current.status === "running") {
         // The previous request may still be processing at Gemini even if our lease expired.
         // Never auto-submit the same stage again when its outcome is unknown.
         current.status = "needs_review";
