@@ -10,9 +10,24 @@ function makeEnv() {
     get: (id) => {
       if (!objects.has(id)) {
         const values = new Map();
+        let transactionTail = Promise.resolve();
         const storage = {
           get: async (key) => values.get(key),
           put: async (key, value) => values.set(key, structuredClone(value)),
+          transaction: async (callback) => {
+            let release;
+            const previous = transactionTail;
+            transactionTail = new Promise((resolve) => { release = resolve; });
+            await previous;
+            try {
+              return await callback({
+                get: async (key) => values.get(key),
+                put: async (key, value) => values.set(key, structuredClone(value)),
+              });
+            } finally {
+              release();
+            }
+          },
           setAlarm: async () => {},
           deleteAlarm: async () => {},
         };
