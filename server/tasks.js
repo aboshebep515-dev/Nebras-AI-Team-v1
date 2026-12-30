@@ -146,7 +146,7 @@ export class TeamTask {
         return;
       }
 
-      task.outputs[stage.id] = result.slice(0, 18000);
+      task.outputs[stage.id] = result.slice(0, 6000);
       task.completedStages = task.stageIndex + 1;
       task.stageIndex += 1;
       task.attempts = 0;
