@@ -1,0 +1,22 @@
+{
+  "name": "nebras-ai-team-test-isolated",
+  "main": "server/worker.js",
+  "compatibility_date": "2026-10-01",
+  "assets": { "directory": ".", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "vars": {
+    "TEST_MODE": "true",
+    "DAILY_LIMIT": "1",
+    "DAILY_TASK_LIMIT": "1",
+    "DAILY_BUILD_LIMIT": "1"
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "COUNTER", "class_name": "Counter" },
+      { "name": "TASKS", "class_name": "TeamTask" }
+    ]
+  },
+  "migrations": [
+    { "tag": "test-v1", "new_sqlite_classes": ["Counter"] },
+    { "tag": "test-v2", "new_sqlite_classes": ["TeamTask"] }
+  ]
+}
