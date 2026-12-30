@@ -207,26 +207,52 @@ async function pollTeamTask() {
   }
 }
 
+function randomHex(bytes) {
+  const data = new Uint8Array(bytes);
+  crypto.getRandomValues(data);
+  return Array.from(data, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 async function startTeamTask() {
   const idea = input.value.trim() || histories.nebras.findLast((m) => m.kind === "user")?.text || "";
   if (idea.length < 10) return add("nebras", "اكتب وصف المهمة في خانة الرسالة أولًا.", "system");
+  if (!crypto?.getRandomValues) return add("nebras", "هذا المتصفح لا يدعم إنشاء رمز استعادة آمن؛ حدّث المتصفح أولًا.", "system");
   const button = $("teamTaskButton");
   button.disabled = true;
   input.value = "";
   add("nebras", idea, "user");
+
+  // Persist the client-generated identity before the first network request.
+  // Repeating POST with the same ID/token is safe if the response was lost.
+  activeTaskId = randomHex(16);
+  activeTaskToken = randomHex(32);
+  write("nebras-task-id", activeTaskId);
+  write("nebras-task-token", activeTaskToken);
+
   try {
-    const data = await taskFetch("/api/tasks", "POST", { idea });
-    activeTaskId = data.task?.id || "";
-    activeTaskToken = data.ownerToken || "";
-    if (!activeTaskId || !/^[a-f0-9]{64}$/.test(activeTaskToken)) {
-      throw new Error("لم يُرجع الخادم بيانات حماية المهمة كاملة.");
+    let data;
+    let lastError;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        data = await taskFetch("/api/tasks", "POST", { idea, id: activeTaskId });
+        break;
+      } catch (error) {
+        lastError = error;
+        if (/رمز الدخول|انتهت مهام الفريق|فكرة من 10/.test(error.message)) throw error;
+        if (attempt === 4) throw error;
+        const delay = Math.min(30000, 3000 * (2 ** attempt));
+        $("taskStatus").textContent = "نتحقق من إنشاء المهمة بأمان؛ سأعيد المحاولة بنفس رمز الاستعادة خلال " +
+          Math.ceil(delay / 1000) + " ثانية.";
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
     }
-    write("nebras-task-id", activeTaskId);
-    write("nebras-task-token", activeTaskToken);
+    if (!data?.task?.id || data.task.id !== activeTaskId) {
+      throw lastError || new Error("لم يؤكد الخادم إنشاء المهمة.");
+    }
     renderTask(data.task);
     pollTeamTask();
   } catch (error) {
-    add("nebras", error.message, "system");
+    add("nebras", error.message + " احتفظت ببيانات الاستعادة؛ يمكنك إعادة المحاولة دون إنشاء مهمة مكررة.", "system");
   } finally {
     button.disabled = false;
   }
