@@ -85,3 +85,34 @@ test("temporary Gemini errors are retried and eventually marked failed", async (
     globalThis.fetch = originalFetch;
   }
 });
+
+test("cancelling while Gemini is pending cannot resurrect the task", async () => {
+  const h = harness();
+  const originalFetch = globalThis.fetch;
+  let signalStarted;
+  let resolveResponse;
+  const started = new Promise((resolve) => { signalStarted = resolve; });
+  const pendingResponse = new Promise((resolve) => { resolveResponse = resolve; });
+  globalThis.fetch = async () => {
+    signalStarted();
+    return pendingResponse;
+  };
+  try {
+    await h.object.fetch(create());
+    const running = h.fire();
+    await started;
+    const cancelled = await h.object.fetch(new Request("https://task/cancel", { method: "POST" }));
+    assert.equal((await cancelled.json()).task.status, "cancelled");
+    resolveResponse(new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: "late result" }] } }],
+    }), { status: 200, headers: { "content-type": "application/json" } }));
+    await running;
+    const stored = await h.values.get("task");
+    assert.equal(stored.status, "cancelled");
+    assert.equal(stored.completedStages, 0);
+    assert.equal(stored.outputs.research, undefined);
+    assert.equal(h.alarmAt, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
