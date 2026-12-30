@@ -5,9 +5,24 @@ import { TeamTask } from "../server/tasks.js";
 function harness(env = { GEMINI_API_KEY: "test-key", GEMINI_MODEL: "test-model" }) {
   const values = new Map();
   let alarmAt = null;
+  let transactionTail = Promise.resolve();
   const storage = {
     get: async (key) => values.get(key),
     put: async (key, value) => values.set(key, structuredClone(value)),
+    transaction: async (callback) => {
+      let release;
+      const previous = transactionTail;
+      transactionTail = new Promise((resolve) => { release = resolve; });
+      await previous;
+      try {
+        return await callback({
+          get: async (key) => values.get(key),
+          put: async (key, value) => values.set(key, structuredClone(value)),
+        });
+      } finally {
+        release();
+      }
+    },
     setAlarm: async (when) => { alarmAt = when; },
     deleteAlarm: async () => { alarmAt = null; },
     getAlarm: () => alarmAt,
@@ -44,6 +59,38 @@ test("task runs all five stages and persists each result", async () => {
     assert.equal(Object.keys(task.outputs).length, 5);
     assert.equal(calls, 5);
     assert.equal(h.alarmAt, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("overlapping alarms cannot execute the same stage twice", async () => {
+  const h = harness();
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  let signalStarted;
+  let resolveResponse;
+  const started = new Promise((resolve) => { signalStarted = resolve; });
+  const pendingResponse = new Promise((resolve) => { resolveResponse = resolve; });
+  globalThis.fetch = async () => {
+    calls += 1;
+    signalStarted();
+    return pendingResponse;
+  };
+  try {
+    await h.object.fetch(create());
+    const first = h.fire();
+    await started;
+    await h.object.alarm();
+    assert.equal(calls, 1);
+    resolveResponse(new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: "single result" }] } }],
+    }), { status: 200, headers: { "content-type": "application/json" } }));
+    await first;
+    const task = await h.values.get("task");
+    assert.equal(task.completedStages, 1);
+    assert.equal(task.outputs.research, "single result");
+    assert.equal(task.status, "queued");
   } finally {
     globalThis.fetch = originalFetch;
   }
