@@ -124,3 +124,13 @@ test("daily quota refund releases exactly one claimed slot", async () => {
   const available = await counter.fetch(new Request("https://counter/take?limit=1"));
   assert.equal(available.status, 200);
 });
+
+
+test("daily quota allows exactly the configured number of concurrent claims", async () => {
+  const storage = durableStorage();
+  const counter = new Counter({ storage });
+  const responses = await Promise.all(Array.from({ length: 20 }, () =>
+    counter.fetch(new Request("https://counter/take?limit=2"))));
+  assert.equal(responses.filter((response) => response.status === 200).length, 2);
+  assert.equal(responses.filter((response) => response.status === 429).length, 18);
+});
