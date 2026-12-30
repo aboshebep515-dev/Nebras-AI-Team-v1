@@ -63,14 +63,15 @@ async function tasks(request, env) {
 
     // Enforce a shared daily ceiling as well as the per-IP allowance.
     // This prevents rotating IP addresses from bypassing the isolated test cap.
-    const globalLimit = Number(env.DAILY_GLOBAL_TASK_LIMIT) || 1;
-    const globalQuota = await take(env, "task:global", globalLimit);
-    if (!globalQuota.ok) return json({ error: "وصلت بيئة الاختبار إلى الحد اليومي الإجمالي للمهام." }, 429);
+    // A global cap is opt-in for production; the isolated test config sets it explicitly.
+    const globalLimit = Number(env.DAILY_GLOBAL_TASK_LIMIT) || 0;
+    const globalQuota = globalLimit > 0 ? await take(env, "task:global", globalLimit) : null;
+    if (globalQuota && !globalQuota.ok) return json({ error: "وصلت بيئة الاختبار إلى الحد اليومي الإجمالي للمهام." }, 429);
 
     const limit = Number(env.DAILY_TASK_LIMIT) || 1;
     const quota = await take(env, "task:" + (request.headers.get("CF-Connecting-IP") || "unknown"), limit);
     if (!quota.ok) {
-      await globalQuota.refund();
+      if (globalQuota) await globalQuota.refund();
       return json({ error: `انتهت مهام الفريق المجانية اليوم (${limit}). حاول غدًا.` }, 429);
     }
     const created = await stub.fetch("https://task/create", {
@@ -79,11 +80,11 @@ async function tasks(request, env) {
       body: JSON.stringify({ id, idea, ownerTokenHash }),
     });
     if (!created.ok) {
-      await Promise.all([quota.refund(), globalQuota.refund()]);
+      await Promise.all([quota.refund(), ...(globalQuota ? [globalQuota.refund()] : [])]);
       return new Response(created.body, { status: created.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
     const payload = await created.json().catch(() => ({}));
-    if (created.status === 200) await Promise.all([quota.refund(), globalQuota.refund()]);
+    if (created.status === 200) await Promise.all([quota.refund(), ...(globalQuota ? [globalQuota.refund()] : [])]);
     return json(payload, created.status);
   }
   if (!match) return json({ error: "المهمة غير موجودة." }, 404);
