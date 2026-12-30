@@ -54,13 +54,11 @@ async function tasks(request, env) {
     });
     if (existing.ok) {
       const payload = await existing.json();
-      return json(payload, 200);
-    }
-    if (existing.status !== 404 && existing.status !== 403) {
-      return new Response(existing.body, { status: existing.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
-    }
-    if (existing.status === 403) {
+      if (payload.task) return json(payload, 200);
+    } else if (existing.status === 403) {
       return json({ error: "معرّف المهمة مستخدم برمز استعادة مختلف." }, 409);
+    } else {
+      return new Response(existing.body, { status: existing.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
 
     const limit = Number(env.DAILY_TASK_LIMIT) || 1;
