@@ -98,4 +98,6 @@ test("isolated test mode blocks GitHub bridge and APK build routes", async () =>
     body: JSON.stringify({ idea: "إنشاء تطبيق تجريبي لإدارة المهام" }),
   }), env, {});
   assert.equal(build.status, 404);
+  const status = await worker.fetch(new Request("https://nebras.test/api/status?id=a123456789abc"), env, {});
+  assert.equal(status.status, 404);
 });
