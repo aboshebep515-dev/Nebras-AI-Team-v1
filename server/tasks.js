@@ -26,6 +26,9 @@ const STAGES = [
   },
 ];
 
+const TASK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const GEMINI_TIMEOUT_MS = 7 * 60 * 1000;
+
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
   headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
@@ -57,6 +60,7 @@ function publicTask(task) {
     error: task.error || null,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
+    expiresAt: task.expiresAt,
   };
 }
 
@@ -77,15 +81,16 @@ export class TeamTask {
           !/^[a-f0-9]{64}$/.test(String(body.ownerTokenHash || ""))) {
         return json({ error: "بيانات المهمة غير صالحة." }, 400);
       }
-      const now = new Date().toISOString();
+      const nowMs = Date.now();
+      const now = new Date(nowMs).toISOString();
       const task = {
         id, idea, ownerTokenHash: body.ownerTokenHash, status: "queued", stageIndex: 0, currentStage: STAGES[0].label,
         completedStages: 0, outputs: {}, history: [{ stage: STAGES[0].label, status: "queued", at: now }],
-        attempts: 0, error: null, createdAt: now, updatedAt: now,
+        attempts: 0, error: null, createdAt: now, updatedAt: now, expiresAt: new Date(nowMs + TASK_TTL_MS).toISOString(),
       };
       const outcome = await this.storage.transaction(async (txn) => {
         const existing = await txn.get("task");
-        if (existing) {
+        if (existing && Date.parse(existing.expiresAt || existing.createdAt) > nowMs) {
           if (existing.id !== id || existing.ownerTokenHash !== body.ownerTokenHash) {
             return { conflict: true, task: null };
           }
@@ -97,12 +102,16 @@ export class TeamTask {
       if (outcome.conflict) return json({ error: "معرّف المهمة مستخدم بالفعل." }, 409);
       if (outcome.created) await this.storage.setAlarm(Date.now() + 1000);
       return json({ task: publicTask(outcome.task) }, outcome.created ? 202 : 200);
-      return json({ task: publicTask(task) }, 202);
     }
 
     if (request.method === "GET" && url.pathname === "/task") {
       const task = await this.storage.get("task");
       if (!task) return json({ task: null });
+      if (Date.parse(task.expiresAt || task.createdAt) <= Date.now()) {
+        await this.storage.delete("task");
+        await this.storage.deleteAlarm();
+        return json({ error: "انتهت صلاحية المهمة وتم تنظيف بياناتها." }, 410);
+      }
       if (!(await ownsTask(task, request))) return json({ error: "رمز المهمة غير صحيح." }, 403);
       return json({ task: publicTask(task) });
     }
@@ -114,6 +123,10 @@ export class TeamTask {
       const result = await this.storage.transaction(async (txn) => {
         const task = await txn.get("task");
         if (!task) return { status: 404, body: { error: "المهمة غير موجودة." } };
+        if (Date.parse(task.expiresAt || task.createdAt) <= Date.now()) {
+          await txn.delete("task");
+          return { status: 410, body: { error: "انتهت صلاحية المهمة وتم تنظيف بياناتها." } };
+        }
         if (digest !== task.ownerTokenHash) return { status: 403, body: { error: "رمز المهمة غير صحيح." } };
         if (["completed", "failed", "cancelled"].includes(task.status)) return { status: 200, body: { task: publicTask(task) } };
         task.status = "cancelled";
@@ -124,7 +137,10 @@ export class TeamTask {
         await txn.put("task", task);
         return { status: 200, body: { task: publicTask(task) } };
       });
-      if (result.body.task?.status === "cancelled") await this.storage.deleteAlarm();
+      if (result.body.task?.status === "cancelled") {
+        const current = await this.storage.get("task");
+        if (current?.expiresAt) await this.storage.setAlarm(Date.parse(current.expiresAt));
+      }
       return json(result.body, result.status);
     }
     return json({ error: "مسار غير معروف." }, 404);
@@ -132,14 +148,19 @@ export class TeamTask {
 
   async alarm() {
     const now = Date.now();
-    const leaseMs = 10 * 60 * 1000;
+    const leaseMs = 8 * 60 * 1000;
     const claimId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
       (byte) => byte.toString(16).padStart(2, "0")).join("");
 
     // Claim atomically: overlapping or duplicate alarms must not start the same stage.
     const claimed = await this.storage.transaction(async (txn) => {
       const current = await txn.get("task");
-      if (!current || !["queued", "running"].includes(current.status)) return null;
+      if (!current) return null;
+      if (Date.parse(current.expiresAt || current.createdAt) <= now) {
+        await txn.delete("task");
+        return { expired: true };
+      }
+      if (!["queued", "running"].includes(current.status)) return null;
       if (current.status === "running" && current.leaseUntil > now) return { busyUntil: current.leaseUntil };
       const stage = STAGES[current.stageIndex];
       if (!stage) {
@@ -162,6 +183,10 @@ export class TeamTask {
     });
 
     if (!claimed) return;
+    if (claimed.expired) {
+      await this.storage.deleteAlarm();
+      return;
+    }
     if (claimed.completed) {
       await this.storage.deleteAlarm();
       return;
@@ -188,6 +213,7 @@ export class TeamTask {
         {
           method: "POST",
           headers: { "content-type": "application/json", "x-goog-api-key": this.env.GEMINI_API_KEY },
+          signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: stage.system }] },
             contents: [{ role: "user", parts: [{ text: prompt }] }],
@@ -212,7 +238,7 @@ export class TeamTask {
           await txn.put("task", current);
           return current;
         });
-        if (failed) await this.storage.deleteAlarm();
+        if (failed) await this.storage.setAlarm(Date.parse(failed.expiresAt));
         return;
       }
 
@@ -242,7 +268,7 @@ export class TeamTask {
       });
       if (!committed) return;
       if (committed.status === "queued") await this.storage.setAlarm(Date.now() + 1000);
-      else await this.storage.deleteAlarm();
+      else await this.storage.setAlarm(Date.parse(committed.expiresAt));
     } catch (error) {
       const retry = await this.storage.transaction(async (txn) => {
         const current = await txn.get("task");
@@ -264,7 +290,7 @@ export class TeamTask {
       });
       if (!retry) return;
       if (retry.status === "queued") await this.storage.setAlarm(Date.now() + [10000, 30000, 90000][retry.attempts - 1]);
-      else await this.storage.deleteAlarm();
+      else await this.storage.setAlarm(Date.parse(retry.expiresAt));
     }
   }
 }
