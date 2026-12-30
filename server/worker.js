@@ -33,11 +33,11 @@ async function tasks(request, env) {
   }
   if (!authorized(request, env, body)) return json({ error: "رمز الدخول غير صحيح." }, 401);
 
-  const match = url.pathname.match(/^\/api\/tasks\/([a-f0-9]{16})(?:\/(cancel))?$/);
+  const match = url.pathname.match(/^\/api\/tasks\/([a-f0-9]{32})(?:\/(cancel))?$/);
   if (request.method === "POST" && url.pathname === "/api/tasks") {
     const idea = String(body.idea || "").trim();
     if (idea.length < 10 || idea.length > 4000) return json({ error: "اكتب فكرة من 10 إلى 4000 حرف." }, 400);
-    const id = crypto.randomUUID().replaceAll("-", "").slice(0, 16);
+    const id = crypto.randomUUID().replaceAll("-", "").slice(0, 32);
     const stub = env.TASKS.get(env.TASKS.idFromName(id));
     const created = await stub.fetch("https://task/create", {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, idea }),
