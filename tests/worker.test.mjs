@@ -59,12 +59,14 @@ test("worker issues a private task token and requires it for reads and cancellat
   const wrongCancel = await worker.fetch(new Request(url + "/cancel", {
     method: "POST",
     headers: { ...appHeaders, "x-task-token": "f".repeat(64) },
+    body: "{}",
   }), env, {});
   assert.equal(wrongCancel.status, 403);
 
   const cancel = await worker.fetch(new Request(url + "/cancel", {
     method: "POST",
     headers: { ...appHeaders, "x-task-token": payload.ownerToken },
+    body: "{}",
   }), env, {});
   assert.equal(cancel.status, 200);
   assert.equal((await cancel.json()).task.status, "cancelled");
