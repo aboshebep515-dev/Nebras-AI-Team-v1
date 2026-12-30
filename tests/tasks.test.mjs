@@ -1,0 +1,86 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { TeamTask } from "../server/tasks.js";
+
+function harness(env = { GEMINI_API_KEY: "test-key", GEMINI_MODEL: "test-model" }) {
+  const values = new Map();
+  let alarmAt = null;
+  const storage = {
+    get: async (key) => values.get(key),
+    put: async (key, value) => values.set(key, structuredClone(value)),
+    setAlarm: async (when) => { alarmAt = when; },
+    deleteAlarm: async () => { alarmAt = null; },
+    getAlarm: () => alarmAt,
+  };
+  return { object: new TeamTask({ storage }, env), storage, values, get alarmAt() { return alarmAt; } };
+}
+
+const create = (id = "a".repeat(32), idea = "أنشئ تطبيقًا لإدارة المهام اليومية") =>
+  new Request("https://task/create", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id, idea }),
+  });
+
+test("task runs all five stages and persists each result", async () => {
+  const h = harness();
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: "نتيجة المرحلة " + calls }] } }],
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const created = await h.object.fetch(create());
+    assert.equal(created.status, 202);
+    for (let i = 0; i < 5; i += 1) await h.object.alarm();
+    const response = await h.object.fetch(new Request("https://task/task"));
+    const { task } = await response.json();
+    assert.equal(task.status, "completed");
+    assert.equal(task.completedStages, 5);
+    assert.equal(Object.keys(task.outputs).length, 5);
+    assert.equal(calls, 5);
+    assert.equal(h.alarmAt, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("task identifiers and input are validated", async () => {
+  const h = harness();
+  const badId = await h.object.fetch(create("short"));
+  assert.equal(badId.status, 400);
+  const badIdea = await h.object.fetch(create("b".repeat(32), "short"));
+  assert.equal(badIdea.status, 400);
+});
+
+test("cancel stops a queued task and removes its alarm", async () => {
+  const h = harness();
+  await h.object.fetch(create());
+  const cancelled = await h.object.fetch(new Request("https://task/cancel", { method: "POST" }));
+  const { task } = await cancelled.json();
+  assert.equal(task.status, "cancelled");
+  assert.equal(h.alarmAt, null);
+});
+
+test("temporary Gemini errors are retried and eventually marked failed", async () => {
+  const h = harness();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: "temporary" } }), { status: 503 });
+  try {
+    await h.object.fetch(create());
+    await h.object.alarm();
+    let task = await h.values.get("task");
+    assert.equal(task.status, "queued");
+    assert.equal(task.attempts, 1);
+    await h.object.alarm();
+    await h.object.alarm();
+    task = await h.values.get("task");
+    assert.equal(task.status, "failed");
+    assert.equal(task.attempts, 3);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
