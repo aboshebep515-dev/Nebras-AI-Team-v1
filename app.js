@@ -204,9 +204,10 @@ async function pollTeamTask() {
         const permanent = /رمز المهمة|المهمة غير موجودة|انتهت صلاحية|غير صالح/.test(error.message);
         if (permanent) {
           $("taskStatus").textContent = error.message + " — تعذر استعادة هذه المهمة.";
-          if (/انتهت صلاحية|المهمة غير موجودة/.test(error.message)) {
-            activeTaskId = ""; activeTaskToken = "";
+          if (/انتهت صلاحية|المهمة غير موجودة|رمز المهمة/.test(error.message)) {
+            activeTaskId = ""; activeTaskToken = ""; storedTaskRecovery = null;
             write("nebras-task-id", ""); write("nebras-task-token", "");
+            write("nebras-task-pending-idea", ""); remove("nebras-task-recovery");
           }
           return;
         }
@@ -249,10 +250,13 @@ async function startTeamTask() {
   }
   const recoveryRecord = JSON.stringify({ id: activeTaskId, token: activeTaskToken, idea });
   if (!write("nebras-task-recovery", recoveryRecord)) {
+    activeTaskId = ""; activeTaskToken = "";
+    write("nebras-task-id", ""); write("nebras-task-token", "");
     add("nebras", "تعذر حفظ بيانات استعادة المهمة على هذا الهاتف؛ لم أرسل الطلب حتى لا نفقد إمكانية استعادته بأمان. تحقق من مساحة التخزين أو إعدادات المتصفح ثم أعد المحاولة.", "system");
     button.disabled = false;
     return;
   }
+  storedTaskRecovery = { id: activeTaskId, token: activeTaskToken, idea };
   write("nebras-task-id", activeTaskId);
   write("nebras-task-token", activeTaskToken);
   write("nebras-task-pending-idea", idea);
