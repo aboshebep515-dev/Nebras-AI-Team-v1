@@ -11,3 +11,6 @@ README.md
 .env*
 .dev.vars*
 android
+docs/
+tests/
+wrangler.test.jsonc
