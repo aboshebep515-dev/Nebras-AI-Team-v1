@@ -20,7 +20,7 @@ const create = (id = "a".repeat(32), idea = "أنشئ تطبيقًا لإدار�
   new Request("https://task/create", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ id, idea, ownerTokenHash: "c".repeat(64) }),
+    body: JSON.stringify({ id, idea, ownerTokenHash: "52b6419d27bd7f547cee3b92f8c17a908b8a49601ecbec161e5030de1dfe9e0a" }),
   });
 
 test("task runs all five stages and persists each result", async () => {
