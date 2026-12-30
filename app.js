@@ -122,6 +122,7 @@ if (!activeTaskToken || !/^[a-f0-9]{64}$/.test(activeTaskToken)) {
   activeTaskToken = "";
   write("nebras-task-id", "");
   write("nebras-task-token", "");
+  write("nebras-task-pending-idea", "");
 }
 
 function renderTask(task) {
@@ -190,9 +191,13 @@ async function pollTeamTask() {
         if (["completed","failed","cancelled"].includes(task.status)) return;
         await new Promise((resolve) => setTimeout(resolve, 12000));
       } catch (error) {
-        const permanent = /رمز المهمة|المهمة غير موجودة|غير صالح/.test(error.message);
+        const permanent = /رمز المهمة|المهمة غير موجودة|انتهت صلاحية|غير صالح/.test(error.message);
         if (permanent) {
-          $("taskStatus").textContent = error.message + " — تعذر استعادة هذه المهمة بهذا الرمز.";
+          $("taskStatus").textContent = error.message + " — تعذر استعادة هذه المهمة.";
+          if (/انتهت صلاحية|المهمة غير موجودة/.test(error.message)) {
+            activeTaskId = ""; activeTaskToken = "";
+            write("nebras-task-id", ""); write("nebras-task-token", "");
+          }
           return;
         }
         networkFailures += 1;
@@ -214,20 +219,25 @@ function randomHex(bytes) {
 }
 
 async function startTeamTask() {
-  const idea = input.value.trim() || histories.nebras.findLast((m) => m.kind === "user")?.text || "";
+  const pendingIdea = read("nebras-task-pending-idea") || "";
+  const resumingCreate = Boolean(pendingIdea && activeTaskId && activeTaskToken);
+  const idea = pendingIdea || input.value.trim() || histories.nebras.findLast((m) => m.kind === "user")?.text || "";
   if (idea.length < 10) return add("nebras", "اكتب وصف المهمة في خانة الرسالة أولًا.", "system");
   if (!crypto?.getRandomValues) return add("nebras", "هذا المتصفح لا يدعم إنشاء رمز استعادة آمن؛ حدّث المتصفح أولًا.", "system");
   const button = $("teamTaskButton");
   button.disabled = true;
   input.value = "";
-  add("nebras", idea, "user");
+  if (!resumingCreate) add("nebras", idea, "user");
 
-  // Persist the client-generated identity before the first network request.
-  // Repeating POST with the same ID/token is safe if the response was lost.
-  activeTaskId = randomHex(16);
-  activeTaskToken = randomHex(32);
-  write("nebras-task-id", activeTaskId);
-  write("nebras-task-token", activeTaskToken);
+  // Persist the complete recovery tuple before the first network request.
+  // After a lost response or page reload, retry with the exact same ID/token/idea.
+  if (!resumingCreate) {
+    activeTaskId = randomHex(16);
+    activeTaskToken = randomHex(32);
+    write("nebras-task-id", activeTaskId);
+    write("nebras-task-token", activeTaskToken);
+  }
+  write("nebras-task-pending-idea", idea);
 
   try {
     let data;
@@ -249,6 +259,7 @@ async function startTeamTask() {
     if (!data?.task?.id || data.task.id !== activeTaskId) {
       throw lastError || new Error("لم يؤكد الخادم إنشاء المهمة.");
     }
+    write("nebras-task-pending-idea", "");
     renderTask(data.task);
     pollTeamTask();
   } catch (error) {
@@ -317,7 +328,8 @@ $("composer").addEventListener("submit", async (e) => {
 input.addEventListener("input", () => { input.style.height = "42px"; input.style.height = Math.min(input.scrollHeight, 130) + "px"; });
 openRoom("nebras");
 if (read("nebras-pending")) watchBuild(read("nebras-pending"));
-if (activeTaskId) pollTeamTask();
+if (read("nebras-task-pending-idea") && activeTaskId && activeTaskToken) startTeamTask();
+else if (activeTaskId) pollTeamTask();
 window.addEventListener("online", () => { if (activeTaskId) pollTeamTask(); });
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && activeTaskId) pollTeamTask();
