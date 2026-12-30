@@ -26,3 +26,8 @@ test("uncertain Gemini outcomes have a visible terminal status", () => {
   assert.match(source, /needs_review: "تحتاج مراجعة قبل إعادة المحاولة"/);
   assert.match(source, /"needs_review"\].includes\(task.status\)/);
 });
+
+test("starting another task cannot overwrite recovery while a prior task is active", () => {
+  assert.match(source, /لن أستبدل رمز استعادتها أو أبدأ مهمة ثانية/);
+  assert.match(source, /!\["completed", "failed", "cancelled", "needs_review"\]\.includes\(lastTaskStatus\)/);
+});
