@@ -152,3 +152,24 @@ test("daily quota allows exactly the configured number of concurrent claims", as
   assert.equal(responses.filter((response) => response.status === 200).length, 2);
   assert.equal(responses.filter((response) => response.status === 429).length, 18);
 });
+
+test("global task quota cannot be bypassed by changing IP addresses", async () => {
+  const { env } = integrationEnv();
+  env.DAILY_GLOBAL_TASK_LIMIT = "1";
+  const makeRequest = (id, ip) => new Request("https://nebras.test/api/tasks", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-app-code": env.APP_CODE,
+      "x-task-token": id[0].repeat(64),
+      "CF-Connecting-IP": ip,
+    },
+    body: JSON.stringify({ id, idea: "اختبار الحد الإجمالي اليومي للمهام" }),
+  });
+  const firstId = "a".repeat(32);
+  const secondId = "b".repeat(32);
+  const first = await worker.fetch(makeRequest(firstId, "192.0.2.1"), env, {});
+  assert.equal(first.status, 202);
+  const second = await worker.fetch(makeRequest(secondId, "198.51.100.2"), env, {});
+  assert.equal(second.status, 429);
+});
