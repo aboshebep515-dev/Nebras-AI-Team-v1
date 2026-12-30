@@ -137,6 +137,7 @@ if (!activeTaskToken || !/^[a-f0-9]{64}$/.test(activeTaskToken)) {
 
 function renderTask(task) {
   if (!task) return;
+  lastTaskStatus = task.status;
   $("taskPanel").hidden = false;
   $("taskTitle").textContent = "مهمة فريق نبراس";
   const statusNames = { queued: "قيد الانتظار", running: "قيد التنفيذ", completed: "اكتملت المهمة", failed: "تعذرت المهمة", cancelled: "أُلغيت المهمة", needs_review: "تحتاج مراجعة قبل إعادة المحاولة" };
@@ -232,6 +233,12 @@ function randomHex(bytes) {
 async function startTeamTask() {
   const pendingIdea = storedTaskRecovery?.idea || read("nebras-task-pending-idea") || "";
   const resumingCreate = Boolean(pendingIdea && activeTaskId && activeTaskToken);
+  if (activeTaskId && activeTaskToken && !resumingCreate &&
+      !["completed", "failed", "cancelled", "needs_review"].includes(lastTaskStatus)) {
+    add("nebras", "هناك مهمة سابقة لم يصلنا تأكيد انتهائها بعد. لن أستبدل رمز استعادتها أو أبدأ مهمة ثانية؛ سأتحقق من حالتها أولًا.", "system");
+    pollTeamTask();
+    return;
+  }
   const idea = pendingIdea || input.value.trim() || histories.nebras.findLast((m) => m.kind === "user")?.text || "";
   if (idea.length < 10) return add("nebras", "اكتب وصف المهمة في خانة الرسالة أولًا.", "system");
   if (!crypto?.getRandomValues) return add("nebras", "هذا المتصفح لا يدعم إنشاء رمز استعادة آمن؛ حدّث المتصفح أولًا.", "system");
@@ -243,6 +250,7 @@ async function startTeamTask() {
   // Persist the complete recovery tuple before the first network request.
   // After a lost response or page reload, retry with the exact same ID/token/idea.
   if (!resumingCreate) {
+    lastTaskStatus = "";
     activeTaskId = randomHex(16);
     activeTaskToken = randomHex(32);
     write("nebras-task-id", activeTaskId);
