@@ -78,7 +78,12 @@ export class TeamTask {
         return json({ error: "بيانات المهمة غير صالحة." }, 400);
       }
       const existing = await this.storage.get("task");
-      if (existing) return json({ task: publicTask(existing) }, 200);
+      if (existing) {
+        if (existing.id !== id || existing.ownerTokenHash !== body.ownerTokenHash) {
+          return json({ error: "معرّف المهمة مستخدم بالفعل." }, 409);
+        }
+        return json({ task: publicTask(existing) }, 200);
+      }
       const now = new Date().toISOString();
       const task = {
         id, idea, ownerTokenHash: body.ownerTokenHash, status: "queued", stageIndex: 0, currentStage: STAGES[0].label,
