@@ -133,6 +133,11 @@ export class TeamTask {
         },
       );
       const data = await response.json().catch(() => ({}));
+
+      // قد يضغط المستخدم «إلغاء» أثناء انتظار Gemini؛ لا تسمح لنتيجة متأخرة بإحياء المهمة.
+      const latest = await this.storage.get("task");
+      if (!latest || latest.status === "cancelled" || latest.status === "failed" || latest.status === "completed") return;
+
       const result = (data.candidates?.[0]?.content?.parts || [])
         .filter((part) => !part.thought).map((part) => part.text || "").join("").trim();
       if (!response.ok || !result) {
@@ -163,6 +168,9 @@ export class TeamTask {
       await this.storage.put("task", task);
       if (task.status === "queued") await this.storage.setAlarm(Date.now() + 1000);
     } catch (error) {
+      // لا تُعد جدولة مهمة ألغاها المستخدم أثناء طلب Gemini.
+      const latest = await this.storage.get("task");
+      if (!latest || latest.status === "cancelled" || latest.status === "failed" || latest.status === "completed") return;
       task.attempts = (task.attempts || 0) + 1;
       task.error = String(error?.message || "تعذر تنفيذ المرحلة.");
       task.updatedAt = new Date().toISOString();
