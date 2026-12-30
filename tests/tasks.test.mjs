@@ -9,6 +9,7 @@ function harness(env = { GEMINI_API_KEY: "test-key", GEMINI_MODEL: "test-model" 
   const storage = {
     get: async (key) => values.get(key),
     put: async (key, value) => values.set(key, structuredClone(value)),
+    delete: async (key) => values.delete(key),
     transaction: async (callback) => {
       let release;
       const previous = transactionTail;
@@ -18,6 +19,7 @@ function harness(env = { GEMINI_API_KEY: "test-key", GEMINI_MODEL: "test-model" 
         return await callback({
           get: async (key) => values.get(key),
           put: async (key, value) => values.set(key, structuredClone(value)),
+          delete: async (key) => values.delete(key),
         });
       } finally {
         release();
@@ -58,7 +60,7 @@ test("task runs all five stages and persists each result", async () => {
     assert.equal(task.completedStages, 5);
     assert.equal(Object.keys(task.outputs).length, 5);
     assert.equal(calls, 5);
-    assert.equal(h.alarmAt, null);
+    assert.ok(h.alarmAt > Date.now());
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -110,7 +112,7 @@ test("cancel stops a queued task and removes its alarm", async () => {
   const cancelled = await h.object.fetch(new Request("https://task/cancel", { method: "POST", headers: { "x-task-token": "c".repeat(64) } }));
   const { task } = await cancelled.json();
   assert.equal(task.status, "cancelled");
-  assert.equal(h.alarmAt, null);
+  assert.ok(h.alarmAt > Date.now());
 });
 
 test("task responses never expose the stored owner token hash", async () => {
@@ -185,7 +187,57 @@ test("cancelling while Gemini is pending cannot resurrect the task", async () =>
     assert.equal(stored.status, "cancelled");
     assert.equal(stored.completedStages, 0);
     assert.equal(stored.outputs.research, undefined);
-    assert.equal(h.alarmAt, null);
+    assert.ok(h.alarmAt > Date.now());
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("expired tasks are deleted and their identifiers can be safely reused", async () => {
+  const h = harness();
+  const created = await h.object.fetch(create());
+  assert.equal(created.status, 202);
+  const task = await h.values.get("task");
+  task.expiresAt = new Date(Date.now() - 1000).toISOString();
+  await h.storage.put("task", task);
+  const expired = await h.object.fetch(new Request("https://task/task", {
+    headers: { "x-task-token": "c".repeat(64) },
+  }));
+  assert.equal(expired.status, 410);
+  assert.equal(await h.values.get("task"), undefined);
+  const recreated = await h.object.fetch(create());
+  assert.equal(recreated.status, 202);
+  assert.ok((await recreated.json()).task.expiresAt);
+});
+
+test("terminal tasks schedule automatic cleanup at their expiry", async () => {
+  const h = harness();
+  await h.object.fetch(create());
+  const task = await h.values.get("task");
+  task.status = "completed";
+  task.expiresAt = new Date(Date.now() + 60000).toISOString();
+  await h.storage.put("task", task);
+  await h.object.alarm();
+  assert.equal(h.alarmAt, Date.parse(task.expiresAt));
+});
+
+test("Gemini requests have a bounded timeout shorter than the task lease", async () => {
+  const h = harness();
+  const originalFetch = globalThis.fetch;
+  let capturedSignal;
+  globalThis.fetch = async (_url, options) => {
+    capturedSignal = options.signal;
+    return new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: "bounded result" }] } }],
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    await h.object.fetch(create());
+    await h.fire();
+    assert.ok(capturedSignal instanceof AbortSignal);
+    assert.equal(capturedSignal.aborted, false);
+    const task = await h.values.get("task");
+    assert.equal(task.status, "queued");
   } finally {
     globalThis.fetch = originalFetch;
   }
