@@ -71,14 +71,34 @@ export class Counter {
   constructor(state) { this.storage = state.storage; }
   async fetch(request) {
     const url = new URL(request.url);
-    const limit = Number(url.searchParams.get("limit"));
-    const day = new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
-    let used = (await this.storage.get("day")) === day ? (await this.storage.get("used")) || 0 : 0;
-    if (url.pathname === "/refund") used = Math.max(0, used - 1);
-    else if (used >= limit) return new Response("limit", { status: 429 });
-    else used += 1;
-    await this.storage.put({ day, used });
-    return new Response(String(limit - used));
+    const limit = Math.max(1, Number(url.searchParams.get("limit")) || 1);
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Los_Angeles",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date());
+    const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+    const day = `${values.year}-${values.month}-${values.day}`;
+    const refund = url.pathname === "/refund";
+
+    // Serialize quota claims/refunds so simultaneous requests cannot overspend the daily allowance.
+    const result = await this.storage.transaction(async (txn) => {
+      const storedDay = await txn.get("day");
+      let used = storedDay === day ? Number(await txn.get("used")) || 0 : 0;
+      if (refund) {
+        used = Math.max(0, used - 1);
+      } else {
+        if (used >= limit) return { limited: true, remaining: 0 };
+        used += 1;
+      }
+      await txn.put("day", day);
+      await txn.put("used", used);
+      return { limited: false, remaining: Math.max(0, limit - used) };
+    });
+
+    if (result.limited) return new Response("limit", { status: 429 });
+    return new Response(String(result.remaining));
   }
 }
 
