@@ -6,6 +6,7 @@
   "vars": {
     "TEST_MODE": "true",
     "DAILY_LIMIT": "1",
+    "DAILY_GLOBAL_LIMIT": "1",
     "DAILY_TASK_LIMIT": "1",
     "DAILY_GLOBAL_TASK_LIMIT": "1",
     "DAILY_BUILD_LIMIT": "1"
