@@ -70,7 +70,7 @@ export class Counter {
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 
 async function gemini(env, system, contents) {
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/\${env.GEMINI_MODEL || DEFAULT_MODEL}:generateContent`, {
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${env.GEMINI_MODEL || DEFAULT_MODEL}:generateContent`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
     body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents }),
@@ -82,8 +82,8 @@ async function gemini(env, system, contents) {
 
 async function take(env, key, limit) {
   const counter = env.COUNTER.get(env.COUNTER.idFromName(key));
-  const res = await counter.fetch(`https://counter/take?limit=\${limit}`);
-  return { ok: res.ok, remaining: res.ok ? Number(await res.text()) : 0, refund: () => counter.fetch(`https://counter/refund?limit=\${limit}`) };
+  const res = await counter.fetch(`https://counter/take?limit=${limit}`);
+  return { ok: res.ok, remaining: res.ok ? Number(await res.text()) : 0, refund: () => counter.fetch(`https://counter/refund?limit=${limit}`) };
 }
 
 async function build(request, env, ctx) {
@@ -95,7 +95,7 @@ async function build(request, env, ctx) {
   if (idea.length < 10) return json({ error: "اكتب فكرة التطبيق بتفصيل أكثر." }, 400);
   const limit = Number(env.DAILY_BUILD_LIMIT) || 2;
   const quota = await take(env, "build:" + (request.headers.get("CF-Connecting-IP") || "unknown"), limit);
-  if (!quota.ok) return json({ error: `انتهت تطبيقاتك المجانية اليوم (\${limit}). عد غدًا.` }, 429);
+  if (!quota.ok) return json({ error: `انتهت تطبيقاتك المجانية اليوم (${limit}). عد غدًا.` }, 429);
   const ask = async (system, text) => {
     const { res, text: reply } = await gemini(env, system, [{ role: "user", parts: [{ text }] }]);
     if (res.status === 429) throw new Error("انتهت الحصة المجانية مؤقتًا، حاول لاحقًا.");
@@ -132,7 +132,7 @@ export default {
     const system = TEAM + "\n" + role + (plan ? "\nآخر خطة كتبها نبراس (للاستئناس):\n" + plan : "");
     const limit = Number(env.DAILY_LIMIT) || 5;
     const quota = await take(env, request.headers.get("CF-Connecting-IP") || "unknown", limit);
-    if (!quota.ok) return json({ error: `انتهت رسائلك المجانية اليوم (\${limit}). عد غدًا.` }, 429);
+    if (!quota.ok) return json({ error: `انتهت رسائلك المجانية اليوم (${limit}). عد غدًا.` }, 429);
     const { remaining } = quota;
     const fail = async (error, status) => { await quota.refund(); return json({ error }, status); };
     try {
