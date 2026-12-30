@@ -56,7 +56,7 @@ function openRoom(key) {
   });
   $("buildButton").hidden = key !== "nebras";
   $("teamTaskButton").hidden = key !== "nebras";
-  $("taskPanel").hidden = key !== "nebras" || !read("nebras-task-id");
+  $("taskPanel").hidden = key !== "nebras" || !read("nebras-task-id") || !read("nebras-task-token");
   render();
 }
 
@@ -116,6 +116,13 @@ async function buildApp() {
 const taskLabels = ["الباحث", "المصمم", "المبرمج", "المراجع", "الناشر"];
 let taskPolling = false;
 let activeTaskId = read("nebras-task-id") || "";
+let activeTaskToken = read("nebras-task-token") || "";
+if (!activeTaskToken || !/^[a-f0-9]{64}$/.test(activeTaskToken)) {
+  activeTaskId = "";
+  activeTaskToken = "";
+  write("nebras-task-id", "");
+  write("nebras-task-token", "");
+}
 
 function renderTask(task) {
   if (!task) return;
@@ -147,7 +154,11 @@ function renderTask(task) {
 async function taskFetch(path, method = "GET", body) {
   const call = () => fetch(path, {
     method,
-    headers: { "content-type": "application/json", "x-app-code": code },
+    headers: {
+      "content-type": "application/json",
+      "x-app-code": code,
+      ...(activeTaskToken ? { "x-task-token": activeTaskToken } : {}),
+    },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   let response = await call();
@@ -196,8 +207,12 @@ async function startTeamTask() {
   try {
     const data = await taskFetch("/api/tasks", "POST", { idea });
     activeTaskId = data.task?.id || "";
-    if (!activeTaskId) throw new Error("لم يُرجع الخادم معرّف المهمة.");
+    activeTaskToken = data.ownerToken || "";
+    if (!activeTaskId || !/^[a-f0-9]{64}$/.test(activeTaskToken)) {
+      throw new Error("لم يُرجع الخادم بيانات حماية المهمة كاملة.");
+    }
     write("nebras-task-id", activeTaskId);
+    write("nebras-task-token", activeTaskToken);
     renderTask(data.task);
     pollTeamTask();
   } catch (error) {
