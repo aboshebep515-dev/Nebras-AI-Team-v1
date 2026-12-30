@@ -57,7 +57,7 @@ async function tasks(request, env) {
       if (payload.task) return json(payload, 200);
     } else if (existing.status === 403) {
       return json({ error: "معرّف المهمة مستخدم برمز استعادة مختلف." }, 409);
-    } else {
+    } else if (existing.status !== 410) {
       return new Response(existing.body, { status: existing.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
 
