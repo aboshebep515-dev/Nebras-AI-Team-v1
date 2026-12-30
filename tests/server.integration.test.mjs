@@ -68,14 +68,30 @@ test("server integration: create, authorize, execute, persist and retrieve a tas
     }), { status: 200, headers: { "content-type": "application/json" } });
   };
   try {
-    const created = await worker.fetch(new Request("https://nebras.test/api/tasks", {
+    const taskId = "a".repeat(32);
+    const ownerToken = "c".repeat(64);
+    const createRequest = () => new Request("https://nebras.test/api/tasks", {
       method: "POST",
-      headers: { "content-type": "application/json", "x-app-code": env.APP_CODE },
-      body: JSON.stringify({ idea: "اختبار تكامل خادم فريق نبراس" }),
-    }), env, {});
+      headers: { "content-type": "application/json", "x-app-code": env.APP_CODE, "x-task-token": ownerToken },
+      body: JSON.stringify({ id: taskId, idea: "اختبار تكامل خادم فريق نبراس" }),
+    });
+    const created = await worker.fetch(createRequest(), env, {});
     assert.equal(created.status, 202);
     const payload = await created.json();
-    assert.match(payload.ownerToken, /^[a-f0-9]{64}$/);
+    assert.equal(payload.task.id, taskId);
+    assert.equal("ownerToken" in payload, false);
+
+    // Repeating the same create request after a lost response returns the same task.
+    const retried = await worker.fetch(createRequest(), env, {});
+    assert.equal(retried.status, 200);
+    assert.equal((await retried.json()).task.id, taskId);
+
+    const wrongOwner = await worker.fetch(new Request("https://nebras.test/api/tasks", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-app-code": env.APP_CODE, "x-task-token": "d".repeat(64) },
+      body: JSON.stringify({ id: taskId, idea: "اختبار تكامل خادم فريق نبراس" }),
+    }), env, {});
+    assert.equal(wrongOwner.status, 409);
 
     const taskUrl = "https://nebras.test/api/tasks/" + payload.task.id;
     const forbidden = await worker.fetch(new Request(taskUrl, {
