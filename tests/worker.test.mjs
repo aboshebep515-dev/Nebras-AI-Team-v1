@@ -155,3 +155,34 @@ test("global task quota is disabled by default unless explicitly configured", as
   assert.equal(first.status, 202);
   assert.equal(second.status, 202);
 });
+test("worker refunds per-IP and global task quotas when Durable Object creation throws", async () => {
+  const env = makeEnv();
+  env.DAILY_TASK_LIMIT = "1";
+  env.DAILY_GLOBAL_TASK_LIMIT = "1";
+  let refunds = 0;
+  env.COUNTER = {
+    idFromName: (key) => key,
+    get: () => ({
+      fetch: async (url) => {
+        if (new URL(url).pathname === "/refund") refunds += 1;
+        return new Response("0", { status: 200 });
+      },
+    }),
+  };
+  env.TASKS = {
+    idFromName: (id) => id,
+    get: () => ({
+      fetch: async (url) => {
+        if (new URL(url).pathname === "/task") return new Response(JSON.stringify({ task: null }));
+        throw new Error("simulated Durable Object failure");
+      },
+    }),
+  };
+  const response = await worker.fetch(new Request("https://nebras.test/api/tasks", {
+    method: "POST",
+    headers: { ...appHeaders, "x-task-token": "a".repeat(64), "CF-Connecting-IP": "192.0.2.9" },
+    body: JSON.stringify({ id: "a".repeat(32), idea: "اختبار استرداد الحصة عند تعطل حفظ المهمة" }),
+  }), env, {});
+  assert.equal(response.status, 503);
+  assert.equal(refunds, 2);
+});
