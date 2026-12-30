@@ -1,0 +1,101 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import worker, { TeamTask, Counter } from "../server/worker.js";
+
+function durableStorage() {
+  const values = new Map();
+  let alarm = null;
+  let tail = Promise.resolve();
+  return {
+    values,
+    get: async (key) => values.get(key),
+    put: async (key, value) => values.set(key, structuredClone(value)),
+    transaction: async (callback) => {
+      let release;
+      const previous = tail;
+      tail = new Promise((resolve) => { release = resolve; });
+      await previous;
+      try {
+        return await callback({
+          get: async (key) => values.get(key),
+          put: async (key, value) => values.set(key, structuredClone(value)),
+        });
+      } finally { release(); }
+    },
+    setAlarm: async (when) => { alarm = when; },
+    deleteAlarm: async () => { alarm = null; },
+    getAlarm: async () => alarm,
+  };
+}
+
+function integrationEnv() {
+  const env = { APP_CODE: "integration-code", GEMINI_API_KEY: "fake-key", GEMINI_MODEL: "test-model" };
+  const taskObjects = new Map();
+  env.TASKS = {
+    idFromName: (id) => id,
+    get: (id) => {
+      if (!taskObjects.has(id)) {
+        const storage = durableStorage();
+        const object = new TeamTask({ storage }, env);
+        taskObjects.set(id, { object, storage, fetch: (input, init) => object.fetch(new Request(input, init)) });
+      }
+      return taskObjects.get(id);
+    },
+  };
+  const counters = new Map();
+  env.COUNTER = {
+    idFromName: (id) => id,
+    get: (id) => {
+      if (!counters.has(id)) {
+        const storage = durableStorage();
+        const counter = new Counter({ storage });
+        counters.set(id, { fetch: (url) => counter.fetch(new Request(url)) });
+      }
+      return counters.get(id);
+    },
+  };
+  return { env, taskObjects };
+}
+
+test("server integration: create, authorize, execute, persist and retrieve a task", async () => {
+  const { env, taskObjects } = integrationEnv();
+  const originalFetch = globalThis.fetch;
+  let geminiCalls = 0;
+  globalThis.fetch = async () => {
+    geminiCalls += 1;
+    return new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: "نتيجة اختبار الخادم" }] } }],
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const created = await worker.fetch(new Request("https://nebras.test/api/tasks", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-app-code": env.APP_CODE },
+      body: JSON.stringify({ idea: "اختبار تكامل خادم فريق نبراس" }),
+    }), env, {});
+    assert.equal(created.status, 202);
+    const payload = await created.json();
+    assert.match(payload.ownerToken, /^[a-f0-9]{64}$/);
+
+    const taskUrl = "https://nebras.test/api/tasks/" + payload.task.id;
+    const forbidden = await worker.fetch(new Request(taskUrl, {
+      headers: { "x-app-code": env.APP_CODE },
+    }), env, {});
+    assert.equal(forbidden.status, 403);
+
+    const stored = taskObjects.get(payload.task.id);
+    await stored.object.alarm();
+
+    const read = await worker.fetch(new Request(taskUrl, {
+      headers: { "x-app-code": env.APP_CODE, "x-task-token": payload.ownerToken },
+    }), env, {});
+    assert.equal(read.status, 200);
+    const current = (await read.json()).task;
+    assert.equal(current.completedStages, 1);
+    assert.equal(current.outputs.research, "نتيجة اختبار الخادم");
+    assert.equal(current.status, "running");
+    assert.equal(geminiCalls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
