@@ -114,7 +114,7 @@ export class TeamTask {
         return json({ error: "انتهت صلاحية المهمة وتم تنظيف بياناتها." }, 410);
       }
       if (!(await ownsTask(task, request))) return json({ error: "رمز المهمة غير صحيح." }, 403);
-      if (["completed", "failed", "cancelled"].includes(task.status)) await this.storage.setAlarm(taskExpiry(task));
+      if (["completed", "failed", "cancelled", "needs_review"].includes(task.status)) await this.storage.setAlarm(taskExpiry(task));
       return json({ task: publicTask(task) });
     }
 
@@ -130,7 +130,7 @@ export class TeamTask {
           return { status: 410, body: { error: "انتهت صلاحية المهمة وتم تنظيف بياناتها." } };
         }
         if (digest !== task.ownerTokenHash) return { status: 403, body: { error: "رمز المهمة غير صحيح." } };
-        if (["completed", "failed", "cancelled"].includes(task.status)) return { status: 200, body: { task: publicTask(task) } };
+        if (["completed", "failed", "cancelled", "needs_review"].includes(task.status)) return { status: 200, body: { task: publicTask(task) } };
         task.status = "cancelled";
         task.updatedAt = new Date().toISOString();
         task.history.push({ stage: task.currentStage, status: "cancelled", at: task.updatedAt });
@@ -140,7 +140,7 @@ export class TeamTask {
         return { status: 200, body: { task: publicTask(task) } };
       });
       if (result.status === 410) await this.storage.deleteAlarm();
-      if (result.body.task && ["completed", "failed", "cancelled"].includes(result.body.task.status)) {
+      if (result.body.task && ["completed", "failed", "cancelled", "needs_review"].includes(result.body.task.status)) {
         const current = await this.storage.get("task");
         if (current) await this.storage.setAlarm(taskExpiry(current));
       }
@@ -165,6 +165,18 @@ export class TeamTask {
       }
       if (!["queued", "running"].includes(current.status)) return null;
       if (current.status === "running" && current.leaseUntil > now) return { busyUntil: current.leaseUntil };
+      if (current.status === "running" && current.leaseUntil <= now) {
+        // The previous request may still be processing at Gemini even if our lease expired.
+        // Never auto-submit the same stage again when its outcome is unknown.
+        current.status = "needs_review";
+        current.error = "انتهت مهلة حجز المرحلة دون تأكيد نتيجتها؛ أوقفنا إعادة الإرسال التلقائي لتجنب طلب Gemini مكرر.";
+        current.updatedAt = new Date().toISOString();
+        current.history.push({ stage: current.currentStage, status: "needs_review", at: current.updatedAt, reason: current.error });
+        delete current.leaseId;
+        delete current.leaseUntil;
+        await txn.put("task", current);
+        return { needsReview: true, task: current };
+      }
       const stage = STAGES[current.stageIndex];
       if (!stage) {
         current.status = "completed";
@@ -192,6 +204,10 @@ export class TeamTask {
     }
     if (claimed.completed) {
       await this.storage.deleteAlarm();
+      return;
+    }
+    if (claimed.needsReview) {
+      await this.storage.setAlarm(taskExpiry(claimed.task));
       return;
     }
     if (claimed.busyUntil) {
@@ -228,7 +244,8 @@ export class TeamTask {
         .filter((part) => !part.thought).map((part) => part.text || "").join("").trim();
       if (!response.ok || !result) {
         const reason = data.error?.message || `Gemini HTTP ${response.status}`;
-        if (response.status === 429 || response.status >= 500) throw new Error(reason);
+        if (response.status === 429) throw new Error(reason);
+        if (response.status >= 500) throw Object.assign(new Error(reason), { uncertainGeminiOutcome: true });
         const failed = await this.storage.transaction(async (txn) => {
           const current = await txn.get("task");
           if (!current || current.status !== "running" || current.leaseId !== claimId) return null;
@@ -276,17 +293,26 @@ export class TeamTask {
       const retry = await this.storage.transaction(async (txn) => {
         const current = await txn.get("task");
         if (!current || current.status !== "running" || current.leaseId !== claimId) return null;
-        current.attempts = (current.attempts || 0) + 1;
         current.error = String(error?.message || "تعذر تنفيذ المرحلة.");
         current.updatedAt = new Date().toISOString();
-        current.history.push({ stage: stage.label, status: "retry", attempt: current.attempts, at: current.updatedAt, reason: current.error });
         delete current.leaseId;
         delete current.leaseUntil;
-        if (current.attempts >= 3) {
-          current.status = "failed";
-          current.history.push({ stage: stage.label, status: "failed", at: current.updatedAt, reason: current.error });
+        const outcomeUnknown = Boolean(error?.uncertainGeminiOutcome) ||
+          error?.name === "AbortError" || error?.name === "TimeoutError" || error?.name === "TypeError";
+        if (outcomeUnknown) {
+          // Network/timeout/5xx failures can happen after Gemini accepted the request.
+          // Keep the stage for human review instead of risking a duplicate billable request.
+          current.status = "needs_review";
+          current.history.push({ stage: stage.label, status: "needs_review", at: current.updatedAt, reason: current.error });
         } else {
-          current.status = "queued";
+          current.attempts = (current.attempts || 0) + 1;
+          current.history.push({ stage: stage.label, status: "retry", attempt: current.attempts, at: current.updatedAt, reason: current.error });
+          if (current.attempts >= 3) {
+            current.status = "failed";
+            current.history.push({ stage: stage.label, status: "failed", at: current.updatedAt, reason: current.error });
+          } else {
+            current.status = "queued";
+          }
         }
         await txn.put("task", current);
         return current;
