@@ -176,22 +176,32 @@ async function taskFetch(path, method = "GET", body) {
 }
 
 async function pollTeamTask() {
-  if (taskPolling || !activeTaskId) return;
+  if (taskPolling || !activeTaskId || !activeTaskToken) return;
   taskPolling = true;
+  let networkFailures = 0;
   try {
     while (activeTaskId) {
-      const data = await taskFetch("/api/tasks/" + activeTaskId);
-      const task = data.task;
-      if (!task) throw new Error("لم يتم العثور على المهمة المحفوظة.");
-      renderTask(task);
-      if (["completed","failed","cancelled"].includes(task.status)) {
-        taskPolling = false;
-        return;
+      try {
+        const data = await taskFetch("/api/tasks/" + activeTaskId);
+        const task = data.task;
+        if (!task) throw new Error("المهمة غير موجودة.");
+        networkFailures = 0;
+        renderTask(task);
+        if (["completed","failed","cancelled"].includes(task.status)) return;
+        await new Promise((resolve) => setTimeout(resolve, 12000));
+      } catch (error) {
+        const permanent = /رمز المهمة|المهمة غير موجودة|غير صالح/.test(error.message);
+        if (permanent) {
+          $("taskStatus").textContent = error.message + " — تعذر استعادة هذه المهمة بهذا الرمز.";
+          return;
+        }
+        networkFailures += 1;
+        const delay = Math.min(60000, 5000 * (2 ** Math.min(networkFailures - 1, 4)));
+        $("taskStatus").textContent = "انقطع الاتصال؛ سأحاول استعادة متابعة المهمة تلقائيًا خلال " +
+          Math.ceil(delay / 1000) + " ثانية. لا تبدأ مهمة أخرى الآن.";
+        await new Promise((resolve) => setTimeout(resolve, delay));
       }
-      await new Promise((resolve) => setTimeout(resolve, 12000));
     }
-  } catch (error) {
-    $("taskStatus").textContent = error.message + " — يمكنك إعادة فتح الصفحة لاستئناف المتابعة.";
   } finally {
     taskPolling = false;
   }
@@ -282,3 +292,7 @@ input.addEventListener("input", () => { input.style.height = "42px"; input.style
 openRoom("nebras");
 if (read("nebras-pending")) watchBuild(read("nebras-pending"));
 if (activeTaskId) pollTeamTask();
+window.addEventListener("online", () => { if (activeTaskId) pollTeamTask(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && activeTaskId) pollTeamTask();
+});
