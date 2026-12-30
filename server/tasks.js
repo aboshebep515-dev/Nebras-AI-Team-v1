@@ -77,21 +77,26 @@ export class TeamTask {
           !/^[a-f0-9]{64}$/.test(String(body.ownerTokenHash || ""))) {
         return json({ error: "بيانات المهمة غير صالحة." }, 400);
       }
-      const existing = await this.storage.get("task");
-      if (existing) {
-        if (existing.id !== id || existing.ownerTokenHash !== body.ownerTokenHash) {
-          return json({ error: "معرّف المهمة مستخدم بالفعل." }, 409);
-        }
-        return json({ task: publicTask(existing) }, 200);
-      }
       const now = new Date().toISOString();
       const task = {
         id, idea, ownerTokenHash: body.ownerTokenHash, status: "queued", stageIndex: 0, currentStage: STAGES[0].label,
         completedStages: 0, outputs: {}, history: [{ stage: STAGES[0].label, status: "queued", at: now }],
         attempts: 0, error: null, createdAt: now, updatedAt: now,
       };
-      await this.storage.put("task", task);
-      await this.storage.setAlarm(Date.now() + 1000);
+      const outcome = await this.storage.transaction(async (txn) => {
+        const existing = await txn.get("task");
+        if (existing) {
+          if (existing.id !== id || existing.ownerTokenHash !== body.ownerTokenHash) {
+            return { conflict: true, task: null };
+          }
+          return { conflict: false, task: existing, created: false };
+        }
+        await txn.put("task", task);
+        return { conflict: false, task, created: true };
+      });
+      if (outcome.conflict) return json({ error: "معرّف المهمة مستخدم بالفعل." }, 409);
+      if (outcome.created) await this.storage.setAlarm(Date.now() + 1000);
+      return json({ task: publicTask(outcome.task) }, outcome.created ? 202 : 200);
       return json({ task: publicTask(task) }, 202);
     }
 
